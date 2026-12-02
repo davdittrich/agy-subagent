@@ -124,6 +124,10 @@ class ChildConn {
 
     const [exe, ...args] = cmd;
     this.child = spawn(exe!, args, {
+      // agy expands ${CLAUDE_PLUGIN_ROOT} in other plugins' hooks; ours would break them.
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_PLUGIN_")),
+      ),
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,

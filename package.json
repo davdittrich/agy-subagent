@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "build": "esbuild src/server.ts --bundle --platform=node --format=cjs --target=node20 --outfile=dist/server.cjs",
     "pretest": "npm run build",
-    "test": "tsx --test tests/routing.test.ts tests/e2e.test.ts",
+    "test": "tsx --test tests/routing.test.ts tests/e2e.test.ts tests/child-env.test.ts",
     "ci": "npm run typecheck && npm test"
   },
   "dependencies": {

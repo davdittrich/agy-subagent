@@ -454,6 +454,26 @@ rl.on("line", async (line) => {
       });
     }
 
+    if (promptText.includes("[ENV_DUMP]")) {
+      const seen = {
+        root: process.env.CLAUDE_PLUGIN_ROOT ?? null,
+        data: process.env.CLAUDE_PLUGIN_DATA ?? null,
+        marker: process.env.CHILD_ENV_MARKER ?? null,
+        path: process.env.PATH ?? null,
+      };
+      writeMsg({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: `env=${JSON.stringify(seen)}\n` },
+          },
+        },
+      });
+    }
+
     const slowMatch = promptText.match(/\[SLOW:(\d+)\]/);
     const hangCancel = promptText.includes("[HANG_CANCEL]");
     const delayMs = slowMatch ? Number(slowMatch[1]) : 0;

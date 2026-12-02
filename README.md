@@ -108,6 +108,10 @@ To reject `execute` permissions (`reject_once`, failing closed to `cancelled`):
 | `AGY_SUBAGENT_CANCEL_GRACE_MS` | `5000` | Grace window in ms after `session/cancel` before retiring `agy`. |
 | `AGY_SUBAGENT_LOG_FILE` | unset | Optional path to append JSONL lifecycle events (never logs prompts). |
 
+The `agy acp` child inherits the server's environment except keys that start
+with `CLAUDE_PLUGIN_`, so agy does not expand this plugin's directory in other
+plugins' hooks.
+
 ## Development
 
 ```bash
