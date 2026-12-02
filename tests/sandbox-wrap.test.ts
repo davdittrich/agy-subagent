@@ -21,19 +21,40 @@ describe("sandbox autofs wrapping", () => {
     assert.deepEqual(autofsTopLevelMounts(NO_AUTOFS), []);
     assert.deepEqual(autofsTopLevelMounts(""), []);
 
-    const wrapped = [
+    const wrapped = (...hidden: string[]) => [
       "bwrap", "--bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
-      "--die-with-parent", "--tmpfs", "/media", "--tmpfs", "/with space", ...DEFAULT,
+      "--die-with-parent", ...hidden.flatMap((m) => ["--tmpfs", m]), ...DEFAULT,
     ];
-    assert.deepEqual(resolveAcpCmd(undefined, MOUNTINFO, true), { ok: true, cmd: wrapped });
-    assert.deepEqual(resolveAcpCmd("  ", MOUNTINFO, true), { ok: true, cmd: wrapped });
+    const mi = () => MOUNTINFO;
+    const yes = () => true;
+    const both = wrapped("/media", "/with space");
+    assert.deepEqual(resolveAcpCmd(undefined, mi, yes, []), { ok: true, cmd: both });
+    assert.deepEqual(resolveAcpCmd("  ", mi, yes, []), { ok: true, cmd: both });
 
-    assert.deepEqual(resolveAcpCmd(undefined, MOUNTINFO, false), { ok: true, cmd: DEFAULT });
-    assert.deepEqual(resolveAcpCmd(undefined, NO_AUTOFS, true), { ok: true, cmd: DEFAULT });
-    assert.deepEqual(resolveAcpCmd(undefined, "", true), { ok: true, cmd: DEFAULT });
+    assert.deepEqual(resolveAcpCmd(undefined, mi, () => false, []), { ok: true, cmd: DEFAULT });
+    assert.deepEqual(resolveAcpCmd(undefined, () => NO_AUTOFS, yes, []), { ok: true, cmd: DEFAULT });
+    assert.deepEqual(resolveAcpCmd(undefined, () => "", yes, []), { ok: true, cmd: DEFAULT });
 
+    // A mount that holds the session cwd or HOME stays visible; hiding it would remove them.
+    assert.deepEqual(resolveAcpCmd(undefined, mi, yes, ["/media/share/proj", "/home/dd"]), {
+      ok: true,
+      cmd: wrapped("/with space"),
+    });
+    assert.deepEqual(resolveAcpCmd(undefined, mi, yes, ["/media", "/with space/x"]), {
+      ok: true,
+      cmd: DEFAULT,
+    });
+    assert.deepEqual(resolveAcpCmd(undefined, mi, yes, ["/mediafoo"]), { ok: true, cmd: both });
+
+    // A user-set command is never wrapped, and nothing is read or probed for it.
+    let calls = 0;
+    const spy = <T>(v: T) => () => (calls += 1, v);
     const own = JSON.stringify(["agy", "acp"]);
-    assert.deepEqual(resolveAcpCmd(own, MOUNTINFO, true), { ok: true, cmd: ["agy", "acp"] });
-    assert.equal(resolveAcpCmd("not json", MOUNTINFO, true).ok, false);
+    assert.deepEqual(resolveAcpCmd(own, spy(MOUNTINFO), spy(true), []), {
+      ok: true,
+      cmd: ["agy", "acp"],
+    });
+    assert.equal(calls, 0);
+    assert.equal(resolveAcpCmd("not json", mi, yes, []).ok, false);
   });
 });

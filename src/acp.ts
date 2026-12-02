@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -28,6 +28,7 @@ const MAX_LINE_BYTES = 4 * 1024 * 1024;
 const MAX_REPLY_BYTES = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES = 8 * 1024;
 const MAX_TOOL_CALLS = 1000;
+const CLOSING_WAIT_MS = 3000;
 
 function readMountinfo(): string {
   try {
@@ -37,18 +38,25 @@ function readMountinfo(): string {
   }
 }
 
-function hasBwrap(): boolean {
+function onPath(name: string): boolean {
   return (process.env.PATH ?? "").split(path.delimiter).some((dir) => {
     if (dir === "") return false;
     try {
-      fs.accessSync(path.join(dir, "bwrap"), fs.constants.X_OK);
+      fs.accessSync(path.join(dir, name), fs.constants.X_OK);
       return true;
     } catch {
       return false;
     }
   });
 }
-const CLOSING_WAIT_MS = 3000;
+
+// bwrap on PATH is not enough: without user namespaces it exits at once. Probe once.
+let bwrapProbe: boolean | undefined;
+function canWrap(): boolean {
+  if (!onPath("agy")) return false; // keep the ENOENT -> agy_missing path
+  bwrapProbe ??= spawnSync("bwrap", ["--bind", "/", "/", "true"], { stdio: "ignore", timeout: 5000 }).status === 0;
+  return bwrapProbe;
+}
 
 export interface ProgressInfo {
   message: string;
@@ -82,6 +90,7 @@ interface ActiveTurnState {
   responseBytes: number;
   toolCallsMap: Map<string, ToolCallSummary>;
   toolErrorsMap: Map<string, { tool: string; error: string }>;
+  toolNames: Map<string, string>;
   toolCallsCount: number;
   lastUsageUpdate: Record<string, unknown> | null;
   onProgress?: (info: ProgressInfo) => void;
@@ -426,7 +435,8 @@ class ChildConn {
         turn.toolCallsCount += 1;
       }
 
-      const failure = toolFailure(update, existing?.kind);
+      if (toolCallId && typeof update.name === "string") turn.toolNames.set(toolCallId, update.name);
+      const failure = toolFailure(update, turn.toolNames.get(toolCallId) ?? existing?.kind);
       if (failure && toolCallId && turn.toolErrorsMap.size < MAX_TOOL_CALLS) {
         turn.toolErrorsMap.set(toolCallId, failure);
       }
@@ -856,8 +866,9 @@ export class AcpRunner {
 
     const cmdParsed = resolveAcpCmd(
       process.env.AGY_SUBAGENT_ACP_CMD,
-      readMountinfo(),
-      hasBwrap(),
+      readMountinfo,
+      canWrap,
+      [req.cwdNormalized, process.env.HOME ?? ""],
     );
     if (!cmdParsed.ok) {
       return this.makeError(
@@ -1280,6 +1291,7 @@ export class AcpRunner {
         responseBytes: 0,
         toolCallsMap: new Map(),
         toolErrorsMap: new Map(),
+        toolNames: new Map(),
         toolCallsCount: 0,
         lastUsageUpdate: null,
         onProgress: opts.onProgress,

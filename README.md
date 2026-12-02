@@ -122,9 +122,12 @@ One known cause is a top-level mount of type `autofs`, for example a
 says `sbox: mount /media: operation not permitted`. List such mounts with
 `findmnt -t autofs`.
 
-- With the default command and `bwrap` (bubblewrap) on `PATH`, the server
-  starts agy inside a private mount namespace that hides each top-level
-  autofs mount with an empty tmpfs. `--sandbox` stays on.
+- With the default command, the server starts agy inside a private mount
+  namespace that hides each top-level autofs mount with an empty tmpfs.
+  `--sandbox` stays on. This needs `bwrap` (bubblewrap) that can create a
+  namespace; the server probes it once and otherwise runs agy unwrapped. A
+  mount that holds the session `cwd` or `$HOME` stays visible, because hiding
+  it would remove them.
 - A command you set in `AGY_SUBAGENT_ACP_CMD` is never wrapped. To wrap it
   yourself, put `bwrap --bind / / --dev-bind /dev /dev --proc /proc
   --die-with-parent --tmpfs /media` in front of it, as separate JSON array

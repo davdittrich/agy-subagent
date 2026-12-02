@@ -248,17 +248,23 @@ Success JSON envelope in `content[0].text` (`isError: false`):
 }
 ```
 
-`tool_calls` is omitted unless `verbose: true`. `tool_errors` (`tool`,
-`error`, `count`) is present only when a tool call failed, whatever `verbose`
-says; `warnings` is present only when a failure text matches a known cause.
-agy reports a sandbox failure as a completed call, so a failure is detected by
-the `Command failed to run:` line in `rawOutput.output` (or status `failed`).
-When no `AGY_SUBAGENT_ACP_CMD` is set, `bwrap` is on `PATH` and a top-level
-mount is `autofs`, the default command runs under `bwrap` with a tmpfs over
-each such mount, because agy's sandbox cannot bind them. `thought_level` is `null` when
+`tool_calls` is omitted unless `verbose: true`. `thought_level` is `null` when
 the active model has no `thought_level` config option. `usage` passes
 `result.usage ?? lastUsageUpdate ?? null`. `stop_reason` values: `end_turn`,
 `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`.
+
+`tool_errors` (`tool`, `error`, `count`) is present only when a tool call
+failed, whatever `verbose` says; `warnings` is present only when a failure
+text matches a known cause. agy reports a sandbox failure as a completed call,
+so a failure is detected by a `Command failed to run:` (or hook denial) line at
+the start of `rawOutput.output`, after agy's `Created At:` lines, or by status
+`failed`. The same words inside a command's own output are no failure.
+
+When no `AGY_SUBAGENT_ACP_CMD` is set, the default command runs under `bwrap`
+with a tmpfs over each top-level `autofs` mount, because agy's sandbox cannot
+bind them. The wrapper applies only when `agy` is on `PATH`, a one-time
+`bwrap` probe succeeds, and the mount does not hold the session `cwd` or
+`HOME`.
 
 Error JSON envelope in `content[0].text` (`isError: true`):
 

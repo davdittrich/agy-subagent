@@ -230,15 +230,18 @@ export function validateRequest(
   };
 }
 
+const isDefaultCmd = (raw: string | undefined): boolean =>
+  raw === undefined || raw.trim().length === 0;
+
 export function parseAcpCmd(
   raw: string | undefined,
 ): { ok: true; cmd: string[] } | { ok: false; message: string } {
-  if (raw === undefined || raw.trim().length === 0) {
+  if (isDefaultCmd(raw)) {
     return { ok: true, cmd: ["agy", "acp", "--sandbox"] };
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(raw!);
   } catch {
     return {
       ok: false,
@@ -280,16 +283,21 @@ export function autofsTopLevelMounts(mountinfo: string): string[] {
 }
 
 // Like parseAcpCmd, but a default command (no AGY_SUBAGENT_ACP_CMD) is wrapped in a private
-// mount namespace that hides each top-level autofs mount. --sandbox stays on.
+// mount namespace that hides each top-level autofs mount. --sandbox stays on. The host reads are
+// thunks so a user-set command costs nothing; `keep` lists paths (session cwd, HOME) whose mount
+// must stay visible, because hiding it would remove them.
 export function resolveAcpCmd(
   raw: string | undefined,
-  mountinfo: string,
-  hasBwrap: boolean,
+  readMountinfo: () => string,
+  canWrap: () => boolean,
+  keep: readonly string[],
 ): { ok: true; cmd: string[] } | { ok: false; message: string } {
   const parsed = parseAcpCmd(raw);
-  if (!parsed.ok || (raw !== undefined && raw.trim().length > 0) || !hasBwrap) return parsed;
-  const mounts = autofsTopLevelMounts(mountinfo);
-  if (mounts.length === 0) return parsed;
+  if (!parsed.ok || !isDefaultCmd(raw)) return parsed;
+  const mounts = autofsTopLevelMounts(readMountinfo()).filter(
+    (m) => !keep.some((k) => k === m || k.startsWith(`${m}/`)),
+  );
+  if (mounts.length === 0 || !canWrap()) return parsed;
   return {
     ok: true,
     cmd: [
@@ -299,27 +307,32 @@ export function resolveAcpCmd(
   };
 }
 
-const RE_COMMAND_FAILED = /^Command failed to run:.*$/m;
+// A failure text starts the output after agy's per-call "Created At:" / "Completed At:" lines;
+// the same words inside a command's own stdout are no failure.
+const RE_TOOL_FAILURE =
+  /^(?:(?:Created|Completed) At:[^\n]*\n)*((?:Command failed to run|Tool call denied by pre-tool hook|Encountered error in tool execution):[^\n]*)/;
+const RE_STAMP = /^(?:Created|Completed) At:/;
 const MAX_TOOL_ERROR_CHARS = 300;
 
 // agy reports a sandbox failure as a tool call with status "completed" and the failure only in
 // rawOutput.output; the output also carries per-call timestamps, so only the failure line is kept.
+// `knownTool` is the name an earlier update of the same call carried.
 export function toolFailure(
   update: Record<string, unknown>,
-  fallbackTool = "tool",
+  knownTool?: string,
 ): { tool: string; error: string } | null {
   const raw = update.rawOutput as { output?: unknown } | null | undefined;
   const output = typeof raw?.output === "string" ? raw.output : "";
   const line =
-    output.match(RE_COMMAND_FAILED)?.[0] ??
-    (update.status === "failed" ? (output.split("\n").find((l) => l.trim()) ?? "failed") : null);
+    output.match(RE_TOOL_FAILURE)?.[1] ??
+    (update.status === "failed"
+      ? (output.split("\n").find((l) => l.trim() && !RE_STAMP.test(l)) ?? "failed")
+      : null);
   if (line === null) return null;
   const tool =
     typeof update.name === "string"
       ? update.name
-      : typeof update.kind === "string"
-        ? update.kind
-        : fallbackTool;
+      : (knownTool ?? (typeof update.kind === "string" ? update.kind : "tool"));
   return { tool, error: line.trim().slice(0, MAX_TOOL_ERROR_CHARS) };
 }
 

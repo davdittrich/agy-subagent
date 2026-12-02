@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import * as routing from "../src/routing.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -59,8 +60,16 @@ describe("tool failure reporting", () => {
       assert.deepEqual(other.tool_errors, [{ tool: "run_command", error: "boom", count: 1 }]);
       assert.equal(other.warnings, undefined);
 
+      // A hook denial that agy reports as a completed call still warns.
+      const hook = await run("go [TOOL_FAIL:hook:1]");
+      assert.deepEqual(hook.tool_errors, [
+        { tool: "run_command", error: "Tool call denied by pre-tool hook: nope", count: 1 },
+      ]);
+      assert.equal((hook.warnings as string[]).length, 1);
+
       // A command that ran and exited non-zero is no tool failure; clean runs add no keys.
-      for (const prompt of ["go [TOOL_FAIL:exit:1]", "go [TOOL_CALL]", "go"]) {
+      // Command stdout that contains the failure phrase is no failure either.
+      for (const prompt of ["go [TOOL_FAIL:exit:1]", "go [TOOL_FAIL:echo:1]", "go [TOOL_CALL]", "go"]) {
         const clean = await run(prompt);
         assert.equal(clean.tool_errors, undefined, prompt);
         assert.equal(clean.warnings, undefined, prompt);
@@ -68,5 +77,18 @@ describe("tool failure reporting", () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe("tool failure naming", () => {
+  it("keeps one tool name when a partial update omits name", () => {
+    const output = `Created At: 2026-12-02T23:22:41+01:00\n${SANDBOX_LINE}\n`;
+    const full = routing.toolFailure({ name: "run_command", kind: "execute", rawOutput: { output } });
+    const partial = routing.toolFailure({ rawOutput: { output } }, "run_command");
+    const kindOnly = routing.toolFailure({ kind: "execute", rawOutput: { output } }, "run_command");
+    assert.deepEqual(
+      routing.summarizeToolErrors([full!, partial!, kindOnly!]),
+      [{ tool: "run_command", error: SANDBOX_LINE, count: 3 }],
+    );
   });
 });

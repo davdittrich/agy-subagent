@@ -36787,8 +36787,9 @@ function validateRequest(raw) {
     }
   };
 }
+var isDefaultCmd = (raw) => raw === void 0 || raw.trim().length === 0;
 function parseAcpCmd(raw) {
-  if (raw === void 0 || raw.trim().length === 0) {
+  if (isDefaultCmd(raw)) {
     return { ok: true, cmd: ["agy", "acp", "--sandbox"] };
   }
   let parsed;
@@ -36824,11 +36825,13 @@ function autofsTopLevelMounts(mountinfo) {
   }
   return [...out];
 }
-function resolveAcpCmd(raw, mountinfo, hasBwrap2) {
+function resolveAcpCmd(raw, readMountinfo2, canWrap2, keep) {
   const parsed = parseAcpCmd(raw);
-  if (!parsed.ok || raw !== void 0 && raw.trim().length > 0 || !hasBwrap2) return parsed;
-  const mounts = autofsTopLevelMounts(mountinfo);
-  if (mounts.length === 0) return parsed;
+  if (!parsed.ok || !isDefaultCmd(raw)) return parsed;
+  const mounts = autofsTopLevelMounts(readMountinfo2()).filter(
+    (m) => !keep.some((k) => k === m || k.startsWith(`${m}/`))
+  );
+  if (mounts.length === 0 || !canWrap2()) return parsed;
   return {
     ok: true,
     cmd: [
@@ -36847,14 +36850,15 @@ function resolveAcpCmd(raw, mountinfo, hasBwrap2) {
     ]
   };
 }
-var RE_COMMAND_FAILED = /^Command failed to run:.*$/m;
+var RE_TOOL_FAILURE = /^(?:(?:Created|Completed) At:[^\n]*\n)*((?:Command failed to run|Tool call denied by pre-tool hook|Encountered error in tool execution):[^\n]*)/;
+var RE_STAMP = /^(?:Created|Completed) At:/;
 var MAX_TOOL_ERROR_CHARS = 300;
-function toolFailure(update, fallbackTool = "tool") {
+function toolFailure(update, knownTool) {
   const raw = update.rawOutput;
   const output2 = typeof raw?.output === "string" ? raw.output : "";
-  const line = output2.match(RE_COMMAND_FAILED)?.[0] ?? (update.status === "failed" ? output2.split("\n").find((l) => l.trim()) ?? "failed" : null);
+  const line = output2.match(RE_TOOL_FAILURE)?.[1] ?? (update.status === "failed" ? output2.split("\n").find((l) => l.trim() && !RE_STAMP.test(l)) ?? "failed" : null);
   if (line === null) return null;
-  const tool = typeof update.name === "string" ? update.name : typeof update.kind === "string" ? update.kind : fallbackTool;
+  const tool = typeof update.name === "string" ? update.name : knownTool ?? (typeof update.kind === "string" ? update.kind : "tool");
   return { tool, error: line.trim().slice(0, MAX_TOOL_ERROR_CHARS) };
 }
 function summarizeToolErrors(failures) {
@@ -37043,6 +37047,7 @@ var MAX_LINE_BYTES = 4 * 1024 * 1024;
 var MAX_REPLY_BYTES = 4 * 1024 * 1024;
 var MAX_STDERR_BYTES = 8 * 1024;
 var MAX_TOOL_CALLS = 1e3;
+var CLOSING_WAIT_MS = 3e3;
 function readMountinfo() {
   try {
     return import_node_fs.default.readFileSync("/proc/self/mountinfo", "utf8");
@@ -37050,18 +37055,23 @@ function readMountinfo() {
     return "";
   }
 }
-function hasBwrap() {
+function onPath(name) {
   return (process.env.PATH ?? "").split(import_node_path2.default.delimiter).some((dir) => {
     if (dir === "") return false;
     try {
-      import_node_fs.default.accessSync(import_node_path2.default.join(dir, "bwrap"), import_node_fs.default.constants.X_OK);
+      import_node_fs.default.accessSync(import_node_path2.default.join(dir, name), import_node_fs.default.constants.X_OK);
       return true;
     } catch {
       return false;
     }
   });
 }
-var CLOSING_WAIT_MS = 3e3;
+var bwrapProbe;
+function canWrap() {
+  if (!onPath("agy")) return false;
+  bwrapProbe ??= (0, import_node_child_process.spawnSync)("bwrap", ["--bind", "/", "/", "true"], { stdio: "ignore", timeout: 5e3 }).status === 0;
+  return bwrapProbe;
+}
 var RpcError = class extends Error {
   code;
   constructor(code, message) {
@@ -37339,7 +37349,8 @@ var ChildConn = class {
       } else if (kind === "tool_call") {
         turn.toolCallsCount += 1;
       }
-      const failure2 = toolFailure(update, existing?.kind);
+      if (toolCallId && typeof update.name === "string") turn.toolNames.set(toolCallId, update.name);
+      const failure2 = toolFailure(update, turn.toolNames.get(toolCallId) ?? existing?.kind);
       if (failure2 && toolCallId && turn.toolErrorsMap.size < MAX_TOOL_CALLS) {
         turn.toolErrorsMap.set(toolCallId, failure2);
       }
@@ -37641,8 +37652,9 @@ var AcpRunner = class {
     const req = validated.value;
     const cmdParsed = resolveAcpCmd(
       process.env.AGY_SUBAGENT_ACP_CMD,
-      readMountinfo(),
-      hasBwrap()
+      readMountinfo,
+      canWrap,
+      [req.cwdNormalized, process.env.HOME ?? ""]
     );
     if (!cmdParsed.ok) {
       return this.makeError(
@@ -38026,6 +38038,7 @@ var AcpRunner = class {
         responseBytes: 0,
         toolCallsMap: /* @__PURE__ */ new Map(),
         toolErrorsMap: /* @__PURE__ */ new Map(),
+        toolNames: /* @__PURE__ */ new Map(),
         toolCallsCount: 0,
         lastUsageUpdate: null,
         onProgress: opts.onProgress,

@@ -454,7 +454,7 @@ rl.on("line", async (line) => {
       });
     }
 
-    // [TOOL_FAIL:<sandbox|mount|other|exit>:<n>] emits n tool calls in the shape real agy
+    // [TOOL_FAIL:<sandbox|mount|other|exit|echo|hook>:<n>] emits n tool calls in the shape real agy
     // uses: a sandbox failure is status "completed" with the failure in rawOutput.output.
     const failMatch = promptText.match(/\[TOOL_FAIL:(\w+):(\d+)\]/);
     if (failMatch) {
@@ -465,6 +465,9 @@ rl.on("line", async (line) => {
           "Command failed to run: sbox: mount /media: operation not permitted\n\nNo output from the command.",
         other: "boom",
         exit: "Command exited with code 1.\n\nCommand output:\nnope",
+        // stdout of a command that ran and exited 0 happens to contain the failure phrase
+        echo: "Command exited with code 0.\n\nCommand output:\nCommand failed to run: old log line\n",
+        hook: "Tool call denied by pre-tool hook: nope",
       };
       for (let i = 0; i < Number(failMatch[2]); i += 1) {
         const common = {
@@ -492,7 +495,10 @@ rl.on("line", async (line) => {
               sessionUpdate: "tool_call_update",
               ...common,
               status: kind === "other" ? "failed" : "completed",
-              rawOutput: { output: kind === "other" ? outputs.other : stamp + outputs[kind] },
+              rawOutput: {
+                output: stamp + outputs[kind],
+                ...(kind === "echo" || kind === "exit" ? { exit_code: kind === "echo" ? 0 : 1 } : {}),
+              },
             },
           },
         });
