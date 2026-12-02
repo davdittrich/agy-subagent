@@ -112,6 +112,27 @@ The `agy acp` child inherits the server's environment except keys that start
 with `CLAUDE_PLUGIN_`, so agy does not expand this plugin's directory in other
 plugins' hooks.
 
+## Sandbox failures
+
+On Linux, `agy acp --sandbox` can fail to start. Every shell command of the
+session then fails with `Command failed to run: connecting to sandbox server:
+... connection reset by peer`, yet `agy_run` still returns a normal answer.
+One known cause is a top-level mount of type `autofs`, for example a
+`/etc/fstab` entry with `x-systemd.automount` at `/media`. agy's own log then
+says `sbox: mount /media: operation not permitted`. List such mounts with
+`findmnt -t autofs`.
+
+- With the default command and `bwrap` (bubblewrap) on `PATH`, the server
+  starts agy inside a private mount namespace that hides each top-level
+  autofs mount with an empty tmpfs. `--sandbox` stays on.
+- A command you set in `AGY_SUBAGENT_ACP_CMD` is never wrapped. To wrap it
+  yourself, put `bwrap --bind / / --dev-bind /dev /dev --proc /proc
+  --die-with-parent --tmpfs /media` in front of it, as separate JSON array
+  items.
+- When a tool call fails, the result carries `tool_errors` (`tool`, `error`,
+  `count`), and `warnings` when the error text matches a known cause. Both
+  keys are absent when nothing failed.
+
 ## Development
 
 ```bash

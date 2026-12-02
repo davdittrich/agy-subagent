@@ -3262,8 +3262,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path2) {
-      let input2 = path2;
+    function removeDotSegments(path3) {
+      let input2 = path3;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3337,11 +3337,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path2) {
-      if (path2 === "" || path2[0] === "/") {
-        return removeDotSegments(path2);
+    function removeDotSegmentsRelative(path3) {
+      if (path3 === "" || path3[0] === "/") {
+        return removeDotSegments(path3);
       }
-      const segments = path2.split("/");
+      const segments = path3.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3704,8 +3704,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path2 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path2 && path2 !== "/" ? path2 : void 0;
+        const path3 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path3 && path3 !== "/" ? path3 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7629,8 +7629,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path2, errorMaps, issueData } = params;
-  const fullPath = [...path2, ...issueData.path || []];
+  const { data, path: path3, errorMaps, issueData } = params;
+  const fullPath = [...path3, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7745,11 +7745,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path2, key) {
+  constructor(parent, value, path3, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path2;
+    this._path = path3;
     this._key = key;
   }
   get path() {
@@ -11704,10 +11704,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path2) {
-  if (!path2)
+function getElementAtPath(obj, path3) {
+  if (!path3)
     return obj;
-  return path2.reduce((acc, key) => acc?.[key], obj);
+  return path3.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -12047,11 +12047,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path2, issues) {
+function prefixIssues(path3, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path2);
+    iss.path.unshift(path3);
     return iss;
   });
 }
@@ -12513,16 +12513,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path2 = []) => {
+  const processError = (error63, path3 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path2, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path3, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path2, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path2, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
       } else {
-        const fullpath = [...path2, ...issue2.path];
+        const fullpath = [...path3, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -12561,17 +12561,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path2 = []) => {
+  const processError = (error63, path3 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path2, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path3, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path2, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path2, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
       } else {
-        const fullpath = [...path2, ...issue2.path];
+        const fullpath = [...path3, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -12610,8 +12610,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path2 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path2) {
+  const path3 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path3) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -28162,11 +28162,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path2) {
-  if (path2.length === 0) {
+function getDotPath(path3) {
+  if (path3.length === 0) {
     return "object root";
   }
-  return path2.reduce((acc, seg, index) => {
+  return path3.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -30393,13 +30393,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path2 = ref.slice(1).split("/").filter(Boolean);
-  if (path2.length === 0) {
+  const path3 = ref.slice(1).split("/").filter(Boolean);
+  if (path3.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path2[0] === defsKey) {
-    const key = path2[1] === void 0 ? void 0 : decodeJSONPointerSegment(path2[1]);
+  if (path3[0] === defsKey) {
+    const key = path3[1] === void 0 ? void 0 : decodeJSONPointerSegment(path3[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -36657,6 +36657,7 @@ var StdioServerTransport = class {
 // src/acp.ts
 var import_node_child_process = require("node:child_process");
 var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
 
 // src/routing.ts
 var import_node_path = __toESM(require("node:path"), 1);
@@ -36806,6 +36807,78 @@ function parseAcpCmd(raw) {
     };
   }
   return { ok: true, cmd: parsed };
+}
+function unescapeMountPath(p) {
+  return p.replace(/\\([0-7]{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)));
+}
+function autofsTopLevelMounts(mountinfo) {
+  const out = /* @__PURE__ */ new Set();
+  for (const line of mountinfo.split("\n")) {
+    const sep = line.indexOf(" - ");
+    if (sep < 0) continue;
+    const mountPoint = line.slice(0, sep).split(" ")[4];
+    const fsType = line.slice(sep + 3).split(" ")[0];
+    if (fsType !== "autofs" || mountPoint === void 0) continue;
+    const mp = unescapeMountPath(mountPoint);
+    if (/^\/[^/]+$/.test(mp)) out.add(mp);
+  }
+  return [...out];
+}
+function resolveAcpCmd(raw, mountinfo, hasBwrap2) {
+  const parsed = parseAcpCmd(raw);
+  if (!parsed.ok || raw !== void 0 && raw.trim().length > 0 || !hasBwrap2) return parsed;
+  const mounts = autofsTopLevelMounts(mountinfo);
+  if (mounts.length === 0) return parsed;
+  return {
+    ok: true,
+    cmd: [
+      "bwrap",
+      "--bind",
+      "/",
+      "/",
+      "--dev-bind",
+      "/dev",
+      "/dev",
+      "--proc",
+      "/proc",
+      "--die-with-parent",
+      ...mounts.flatMap((m) => ["--tmpfs", m]),
+      ...parsed.cmd
+    ]
+  };
+}
+var RE_COMMAND_FAILED = /^Command failed to run:.*$/m;
+var MAX_TOOL_ERROR_CHARS = 300;
+function toolFailure(update, fallbackTool = "tool") {
+  const raw = update.rawOutput;
+  const output2 = typeof raw?.output === "string" ? raw.output : "";
+  const line = output2.match(RE_COMMAND_FAILED)?.[0] ?? (update.status === "failed" ? output2.split("\n").find((l) => l.trim()) ?? "failed" : null);
+  if (line === null) return null;
+  const tool = typeof update.name === "string" ? update.name : typeof update.kind === "string" ? update.kind : fallbackTool;
+  return { tool, error: line.trim().slice(0, MAX_TOOL_ERROR_CHARS) };
+}
+function summarizeToolErrors(failures) {
+  const byKey = /* @__PURE__ */ new Map();
+  for (const f of failures) {
+    const key = `${f.tool}\0${f.error}`;
+    const seen = byKey.get(key);
+    if (seen) seen.count += 1;
+    else byKey.set(key, { tool: f.tool, error: f.error, count: 1 });
+  }
+  return [...byKey.values()];
+}
+var KNOWN_CAUSES = [
+  [
+    /connecting to sandbox server|sbox: mount/,
+    `agy's sandbox could not start, so its shell commands failed. A common cause on Linux is a top-level autofs mount (see findmnt): install bubblewrap (bwrap) and this server hides such mounts, or wrap the agy command yourself with AGY_SUBAGENT_ACP_CMD. See the README section "Sandbox failures".`
+  ],
+  [
+    /denied by (?:a )?pre-tool hook/,
+    "A pre-tool hook denied a tool call. Check the hooks of the plugins that agy imports."
+  ]
+];
+function warningsFor(errors) {
+  return KNOWN_CAUSES.filter(([re]) => errors.some((e) => re.test(e.error))).map(([, msg]) => msg);
 }
 function parseCancelGraceMs(raw) {
   if (raw === void 0 || raw.trim().length === 0) return 5e3;
@@ -36970,6 +37043,24 @@ var MAX_LINE_BYTES = 4 * 1024 * 1024;
 var MAX_REPLY_BYTES = 4 * 1024 * 1024;
 var MAX_STDERR_BYTES = 8 * 1024;
 var MAX_TOOL_CALLS = 1e3;
+function readMountinfo() {
+  try {
+    return import_node_fs.default.readFileSync("/proc/self/mountinfo", "utf8");
+  } catch {
+    return "";
+  }
+}
+function hasBwrap() {
+  return (process.env.PATH ?? "").split(import_node_path2.default.delimiter).some((dir) => {
+    if (dir === "") return false;
+    try {
+      import_node_fs.default.accessSync(import_node_path2.default.join(dir, "bwrap"), import_node_fs.default.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 var CLOSING_WAIT_MS = 3e3;
 var RpcError = class extends Error {
   code;
@@ -37247,6 +37338,10 @@ var ChildConn = class {
         turn.toolCallsCount += 1;
       } else if (kind === "tool_call") {
         turn.toolCallsCount += 1;
+      }
+      const failure2 = toolFailure(update, existing?.kind);
+      if (failure2 && toolCallId && turn.toolErrorsMap.size < MAX_TOOL_CALLS) {
+        turn.toolErrorsMap.set(toolCallId, failure2);
       }
       const title = typeof update.title === "string" ? update.title : existing?.title ?? "tool";
       const status = typeof update.status === "string" ? update.status : existing?.status ?? "";
@@ -37544,7 +37639,11 @@ var AcpRunner = class {
       return { ok: false, error: { ...validated.error, duration_ms: Date.now() - startTime } };
     }
     const req = validated.value;
-    const cmdParsed = parseAcpCmd(process.env.AGY_SUBAGENT_ACP_CMD);
+    const cmdParsed = resolveAcpCmd(
+      process.env.AGY_SUBAGENT_ACP_CMD,
+      readMountinfo(),
+      hasBwrap()
+    );
     if (!cmdParsed.ok) {
       return this.makeError(
         "protocol_error",
@@ -37926,6 +38025,7 @@ var AcpRunner = class {
         responseChunks: [],
         responseBytes: 0,
         toolCallsMap: /* @__PURE__ */ new Map(),
+        toolErrorsMap: /* @__PURE__ */ new Map(),
         toolCallsCount: 0,
         lastUsageUpdate: null,
         onProgress: opts.onProgress,
@@ -37964,6 +38064,12 @@ var AcpRunner = class {
       };
       if (req.verbose) {
         data.tool_calls = Array.from(turnState.toolCallsMap.values());
+      }
+      const toolErrors = summarizeToolErrors(turnState.toolErrorsMap.values());
+      if (toolErrors.length > 0) {
+        data.tool_errors = toolErrors;
+        const warnings = warningsFor(toolErrors);
+        if (warnings.length > 0) data.warnings = warnings;
       }
       this.logEvent("turn_end", {
         session_id: sessionId,

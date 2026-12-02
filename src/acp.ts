@@ -1,12 +1,16 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import {
   buildTurn1PromptAndMeta,
   classifyError,
   ERROR_HINTS,
   isGeminiModel,
-  parseAcpCmd,
   parseCancelGraceMs,
+  resolveAcpCmd,
+  summarizeToolErrors,
+  toolFailure,
+  warningsFor,
   resolveModel,
   resolveThoughtLevel,
   shouldDenyExec,
@@ -24,6 +28,26 @@ const MAX_LINE_BYTES = 4 * 1024 * 1024;
 const MAX_REPLY_BYTES = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES = 8 * 1024;
 const MAX_TOOL_CALLS = 1000;
+
+function readMountinfo(): string {
+  try {
+    return fs.readFileSync("/proc/self/mountinfo", "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function hasBwrap(): boolean {
+  return (process.env.PATH ?? "").split(path.delimiter).some((dir) => {
+    if (dir === "") return false;
+    try {
+      fs.accessSync(path.join(dir, "bwrap"), fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 const CLOSING_WAIT_MS = 3000;
 
 export interface ProgressInfo {
@@ -57,6 +81,7 @@ interface ActiveTurnState {
   responseChunks: string[];
   responseBytes: number;
   toolCallsMap: Map<string, ToolCallSummary>;
+  toolErrorsMap: Map<string, { tool: string; error: string }>;
   toolCallsCount: number;
   lastUsageUpdate: Record<string, unknown> | null;
   onProgress?: (info: ProgressInfo) => void;
@@ -399,6 +424,11 @@ class ChildConn {
         turn.toolCallsCount += 1;
       } else if (kind === "tool_call") {
         turn.toolCallsCount += 1;
+      }
+
+      const failure = toolFailure(update, existing?.kind);
+      if (failure && toolCallId && turn.toolErrorsMap.size < MAX_TOOL_CALLS) {
+        turn.toolErrorsMap.set(toolCallId, failure);
       }
 
       const title =
@@ -824,7 +854,11 @@ export class AcpRunner {
     }
     const req: ValidatedRequest = validated.value;
 
-    const cmdParsed = parseAcpCmd(process.env.AGY_SUBAGENT_ACP_CMD);
+    const cmdParsed = resolveAcpCmd(
+      process.env.AGY_SUBAGENT_ACP_CMD,
+      readMountinfo(),
+      hasBwrap(),
+    );
     if (!cmdParsed.ok) {
       return this.makeError(
         "protocol_error",
@@ -1245,6 +1279,7 @@ export class AcpRunner {
         responseChunks: [],
         responseBytes: 0,
         toolCallsMap: new Map(),
+        toolErrorsMap: new Map(),
         toolCallsCount: 0,
         lastUsageUpdate: null,
         onProgress: opts.onProgress,
@@ -1295,6 +1330,12 @@ export class AcpRunner {
       };
       if (req.verbose) {
         data.tool_calls = Array.from(turnState.toolCallsMap.values());
+      }
+      const toolErrors = summarizeToolErrors(turnState.toolErrorsMap.values());
+      if (toolErrors.length > 0) {
+        data.tool_errors = toolErrors;
+        const warnings = warningsFor(toolErrors);
+        if (warnings.length > 0) data.warnings = warnings;
       }
 
       this.logEvent("turn_end", {

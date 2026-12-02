@@ -33,6 +33,12 @@ export interface ToolCallSummary {
   status?: string;
 }
 
+export interface ToolError {
+  tool: string;
+  error: string;
+  count: number;
+}
+
 export interface AgyRunSuccess {
   session_id: string;
   model: string;
@@ -40,6 +46,8 @@ export interface AgyRunSuccess {
   response: string;
   tool_calls_count: number;
   tool_calls?: ToolCallSummary[];
+  tool_errors?: ToolError[];
+  warnings?: string[];
   usage: Record<string, unknown> | null;
   duration_ms: number;
   stop_reason: string;
@@ -249,6 +257,98 @@ export function parseAcpCmd(
     };
   }
   return { ok: true, cmd: parsed };
+}
+
+function unescapeMountPath(p: string): string {
+  return p.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
+}
+
+// agy's sandbox helper cannot bind-mount an autofs mount (e.g. a systemd automount of a
+// network share at /media); it dies with "sbox: mount /media: operation not permitted".
+export function autofsTopLevelMounts(mountinfo: string): string[] {
+  const out = new Set<string>();
+  for (const line of mountinfo.split("\n")) {
+    const sep = line.indexOf(" - ");
+    if (sep < 0) continue;
+    const mountPoint = line.slice(0, sep).split(" ")[4];
+    const fsType = line.slice(sep + 3).split(" ")[0];
+    if (fsType !== "autofs" || mountPoint === undefined) continue;
+    const mp = unescapeMountPath(mountPoint);
+    if (/^\/[^/]+$/.test(mp)) out.add(mp);
+  }
+  return [...out];
+}
+
+// Like parseAcpCmd, but a default command (no AGY_SUBAGENT_ACP_CMD) is wrapped in a private
+// mount namespace that hides each top-level autofs mount. --sandbox stays on.
+export function resolveAcpCmd(
+  raw: string | undefined,
+  mountinfo: string,
+  hasBwrap: boolean,
+): { ok: true; cmd: string[] } | { ok: false; message: string } {
+  const parsed = parseAcpCmd(raw);
+  if (!parsed.ok || (raw !== undefined && raw.trim().length > 0) || !hasBwrap) return parsed;
+  const mounts = autofsTopLevelMounts(mountinfo);
+  if (mounts.length === 0) return parsed;
+  return {
+    ok: true,
+    cmd: [
+      "bwrap", "--bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
+      "--die-with-parent", ...mounts.flatMap((m) => ["--tmpfs", m]), ...parsed.cmd,
+    ],
+  };
+}
+
+const RE_COMMAND_FAILED = /^Command failed to run:.*$/m;
+const MAX_TOOL_ERROR_CHARS = 300;
+
+// agy reports a sandbox failure as a tool call with status "completed" and the failure only in
+// rawOutput.output; the output also carries per-call timestamps, so only the failure line is kept.
+export function toolFailure(
+  update: Record<string, unknown>,
+  fallbackTool = "tool",
+): { tool: string; error: string } | null {
+  const raw = update.rawOutput as { output?: unknown } | null | undefined;
+  const output = typeof raw?.output === "string" ? raw.output : "";
+  const line =
+    output.match(RE_COMMAND_FAILED)?.[0] ??
+    (update.status === "failed" ? (output.split("\n").find((l) => l.trim()) ?? "failed") : null);
+  if (line === null) return null;
+  const tool =
+    typeof update.name === "string"
+      ? update.name
+      : typeof update.kind === "string"
+        ? update.kind
+        : fallbackTool;
+  return { tool, error: line.trim().slice(0, MAX_TOOL_ERROR_CHARS) };
+}
+
+export function summarizeToolErrors(
+  failures: Iterable<{ tool: string; error: string }>,
+): ToolError[] {
+  const byKey = new Map<string, ToolError>();
+  for (const f of failures) {
+    const key = `${f.tool}\0${f.error}`;
+    const seen = byKey.get(key);
+    if (seen) seen.count += 1;
+    else byKey.set(key, { tool: f.tool, error: f.error, count: 1 });
+  }
+  return [...byKey.values()];
+}
+
+const KNOWN_CAUSES: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /connecting to sandbox server|sbox: mount/,
+    "agy's sandbox could not start, so its shell commands failed. A common cause on Linux is a top-level autofs mount (see findmnt): install bubblewrap (bwrap) and this server hides such mounts, or wrap the agy command yourself with AGY_SUBAGENT_ACP_CMD. See the README section \"Sandbox failures\".",
+  ],
+  [
+    /denied by (?:a )?pre-tool hook/,
+    "A pre-tool hook denied a tool call. Check the hooks of the plugins that agy imports.",
+  ],
+];
+
+export function warningsFor(errors: readonly ToolError[]): string[] {
+  return KNOWN_CAUSES.filter(([re]) => errors.some((e) => re.test(e.error))).map(([, msg]) => msg);
 }
 
 export function parseCancelGraceMs(raw: string | undefined): number {

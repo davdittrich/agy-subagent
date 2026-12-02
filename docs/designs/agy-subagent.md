@@ -248,7 +248,14 @@ Success JSON envelope in `content[0].text` (`isError: false`):
 }
 ```
 
-`tool_calls` is omitted unless `verbose: true`. `thought_level` is `null` when
+`tool_calls` is omitted unless `verbose: true`. `tool_errors` (`tool`,
+`error`, `count`) is present only when a tool call failed, whatever `verbose`
+says; `warnings` is present only when a failure text matches a known cause.
+agy reports a sandbox failure as a completed call, so a failure is detected by
+the `Command failed to run:` line in `rawOutput.output` (or status `failed`).
+When no `AGY_SUBAGENT_ACP_CMD` is set, `bwrap` is on `PATH` and a top-level
+mount is `autofs`, the default command runs under `bwrap` with a tmpfs over
+each such mount, because agy's sandbox cannot bind them. `thought_level` is `null` when
 the active model has no `thought_level` config option. `usage` passes
 `result.usage ?? lastUsageUpdate ?? null`. `stop_reason` values: `end_turn`,
 `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`.

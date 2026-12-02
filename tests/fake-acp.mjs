@@ -454,6 +454,51 @@ rl.on("line", async (line) => {
       });
     }
 
+    // [TOOL_FAIL:<sandbox|mount|other|exit>:<n>] emits n tool calls in the shape real agy
+    // uses: a sandbox failure is status "completed" with the failure in rawOutput.output.
+    const failMatch = promptText.match(/\[TOOL_FAIL:(\w+):(\d+)\]/);
+    if (failMatch) {
+      const outputs = {
+        sandbox:
+          "Command failed to run: connecting to sandbox server: read unix @->@: recvmsg: connection reset by peer.\n\nNo output from the command.",
+        mount:
+          "Command failed to run: sbox: mount /media: operation not permitted\n\nNo output from the command.",
+        other: "boom",
+        exit: "Command exited with code 1.\n\nCommand output:\nnope",
+      };
+      for (let i = 0; i < Number(failMatch[2]); i += 1) {
+        const common = {
+          toolCallId: `tc-fail-${i}`,
+          name: "run_command",
+          kind: "execute",
+          title: `echo ${i}`,
+        };
+        const stamp = `Created At: 2026-12-02T23:22:4${i}+01:00\nCompleted At: 2026-12-02T23:22:5${i}+01:00\n`;
+        const kind = failMatch[1];
+        writeMsg({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: { sessionUpdate: "tool_call", ...common, status: "in_progress" },
+          },
+        });
+        writeMsg({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: "tool_call_update",
+              ...common,
+              status: kind === "other" ? "failed" : "completed",
+              rawOutput: { output: kind === "other" ? outputs.other : stamp + outputs[kind] },
+            },
+          },
+        });
+      }
+    }
+
     if (promptText.includes("[ENV_DUMP]")) {
       const seen = {
         root: process.env.CLAUDE_PLUGIN_ROOT ?? null,
