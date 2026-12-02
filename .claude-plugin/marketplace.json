@@ -1,12 +1,14 @@
 {
   "name": "agy-subagent",
+  "description": "Claude Code plugin marketplace for agy-subagent: warm, multi-turn Google Antigravity (agy) Gemini 4 and Orchestrator subagents behind one MCP tool.",
   "owner": {
     "name": "Dennis Alexis Valin Dittrich"
   },
   "plugins": [
     {
       "name": "agy-subagent",
-      "source": "./"
+      "source": "./",
+      "description": "Run Google Antigravity (agy) Gemini 4 and Orchestrator models as warm, multi-turn Claude Code subagents via one MCP tool (agy_run)."
     }
   ]
 }
