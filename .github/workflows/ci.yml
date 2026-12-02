@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run ci
+      - run: git diff --exit-code dist/server.cjs
+      - name: Install and run rumdl
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/rvben/rumdl/main/install.sh | sh
+          rumdl check README.md skills/agy-subagent/SKILL.md
+      - name: Validate Claude plugin
+        run: |
+          if command -v claude >/dev/null 2>&1; then
+            claude plugin validate .
+          else
+            echo "claude CLI not installed; skipping plugin validate"
+          fi

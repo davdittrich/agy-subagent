@@ -1,0 +1,12 @@
+{
+  "name": "agy-subagent",
+  "owner": {
+    "name": "Dennis Alexis Valin Dittrich"
+  },
+  "plugins": [
+    {
+      "name": "agy-subagent",
+      "source": "./"
+    }
+  ]
+}
