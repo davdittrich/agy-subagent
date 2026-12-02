@@ -17,10 +17,9 @@ jobs:
       - run: npm ci
       - run: npm run ci
       - run: git diff --exit-code dist/server.cjs
-      - name: Install and run rumdl
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/rvben/rumdl/main/install.sh | sh
-          rumdl check README.md skills/agy-subagent/SKILL.md
+      - uses: rvben/rumdl@v0
+        with:
+          path: README.md skills/agy-subagent/SKILL.md
       - name: Validate Claude plugin
         run: |
           if command -v claude >/dev/null 2>&1; then
