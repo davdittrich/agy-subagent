@@ -122,10 +122,13 @@ for example `/agy-subagent:agy`.
 
 | Command | Action |
 | --- | --- |
-| `/agy-subagent:agy <task>` | Run `agy_run` with `digest`. |
-| `/agy-subagent:agy-search <question>` | Run a `search` lookup and keep every source URL. |
-| `/agy-subagent:agy-review <target>` | Run a `review` with `digest` and `deny_exec`. |
+| `/agy-subagent:agy [--digest] <task>` | Run `agy_run`. No digest unless you pass `--digest`. |
+| `/agy-subagent:agy-search [--digest] <question>` | Run a `search` lookup and keep every source URL. No digest unless you pass `--digest`. |
+| `/agy-subagent:agy-review [--no-digest] <target>` | Run a `review` with `deny_exec`. Digest on unless you pass `--no-digest`. |
 | `/agy-subagent:agy-models` | List live `gemini-` ids from `agy models`. |
+
+Each of the three task commands accepts both flags; the flag that matches the
+default changes nothing. The last flag wins.
 
 ## Capabilities & Permissions
 
