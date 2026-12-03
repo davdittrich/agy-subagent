@@ -454,6 +454,31 @@ rl.on("line", async (line) => {
       });
     }
 
+    if (promptText.includes("[PERM_NOKIND]")) {
+      const permRes = await sendInboundRequest("session/request_permission", {
+        sessionId: sid,
+        toolCall: { toolCallId: "tc-nk-1" },
+        options: [
+          { optionId: "allow", kind: "allow_once" },
+          { optionId: "deny-always", kind: "reject_always" },
+        ],
+      });
+      writeMsg({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: {
+              type: "text",
+              text: `perm=${JSON.stringify(permRes.outcome)}`,
+            },
+          },
+        },
+      });
+    }
+
     if (promptText.includes("[TOOL_CALL]")) {
       writeMsg({
         jsonrpc: "2.0",

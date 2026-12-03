@@ -588,6 +588,17 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
             (rAlwaysOnly.response as string).includes('"outcome":"cancelled"'),
           );
 
+          // deny_exec + no kind + no reject_once -> falls back to any reject_* option
+          const rNoKind = parseToolJson(
+            await client.callTool({
+              name: "agy_run",
+              arguments: { prompt: "[PERM_NOKIND]", deny_exec: true },
+            }),
+          );
+          assert.ok(
+            (rNoKind.response as string).includes('"optionId":"deny-always"'),
+          );
+
           // Unexpected inbound request -> -32601 Method not found
           const rUnexpected = parseToolJson(
             await client.callTool({
