@@ -57,7 +57,7 @@ describe("CUJ 1: Cold single-turn agy_run tracer bullet", () => {
     });
   });
 
-  it("routes review to gemini-4-carbon/high, emits progress, and respects verbose flag", async () => {
+  it("routes review to gemini-4-hydrogen/high, emits progress, and respects verbose flag", async () => {
     await withMcpClient({}, async (client) => {
       const progressEvents: unknown[] = [];
       const res = await client.callTool(
@@ -77,7 +77,7 @@ describe("CUJ 1: Cold single-turn agy_run tracer bullet", () => {
 
       assert.equal(res.isError, false);
       const body = parseToolJson(res);
-      assert.equal(body.model, "gemini-4-carbon");
+      assert.equal(body.model, "gemini-4-hydrogen");
       assert.equal(body.thought_level, "high");
       assert.equal(body.tool_calls_count, 1);
       assert.equal(body.tool_calls, undefined);
@@ -111,11 +111,11 @@ describe("CUJ 2: Warm multi-turn sessions, follow-up overrides, and crash recove
           arguments: { prompt: "first", task_type: "review" },
         }),
       );
-      assert.equal(t1.model, "gemini-4-carbon");
+      assert.equal(t1.model, "gemini-4-hydrogen");
       const sid = t1.session_id as string;
       const pid1 = (t1.response as string).match(/pid=(\d+)/)?.[1];
 
-      // Follow-up with task_type: "search" but no model -> keeps session.model (carbon)
+      // Follow-up with task_type: "search" but no model -> keeps session.model (hydrogen)
       const t2 = parseToolJson(
         await client.callTool({
           name: "agy_run",
@@ -126,7 +126,7 @@ describe("CUJ 2: Warm multi-turn sessions, follow-up overrides, and crash recove
           },
         }),
       );
-      assert.equal(t2.model, "gemini-4-carbon");
+      assert.equal(t2.model, "gemini-4-hydrogen");
       assert.equal(t2.thought_level, "high");
       assert.ok((t2.response as string).includes(`pid=${pid1} turn=2`));
       assert.ok(!(t2.response as string).includes("search_web"));

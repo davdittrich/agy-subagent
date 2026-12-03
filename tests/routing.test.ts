@@ -289,7 +289,7 @@ describe("isGeminiModel and resolveModel", () => {
         liveModels: live,
         currentModel: null,
       }),
-      { ok: true, model: "gemini-4-carbon" },
+      { ok: true, model: "gemini-4-hydrogen" },
     );
     assert.deepEqual(
       resolveModel({

@@ -76,15 +76,15 @@ default on turn 1), an optional `model` ID or alias, and an optional
 `thought_level` (`low`, `medium`, `high`, `xhigh`). Only live `^gemini-` models
 are allowed.
 
-By default every call runs on `gemini-4-hydrogen` at `medium`. Only `review`
-asks for more: it prefers `gemini-4-carbon` at `high`. Each row falls back to
-the next model when the live list lacks the first.
+Every call runs on `gemini-4-hydrogen` by default. `search` and `code` use
+`medium` thought; only `review` raises it to `high`. Each row falls back to the
+next model when the live list lacks the first.
 
 | `task_type` | Model Fallback Ladder | Default `thought_level` |
 | --- | --- | --- |
 | `search` | `gemini-4-hydrogen` -> `gemini-4-neon` -> `gemini-4-carbon` | `medium` |
 | `code` | `gemini-4-hydrogen` -> `gemini-4-neon` -> `gemini-4-carbon` | `medium` |
-| `review` | `gemini-4-carbon` -> `gemini-4-neon` -> `gemini-4-hydrogen` | `high` |
+| `review` | `gemini-4-hydrogen` -> `gemini-4-neon` -> `gemini-4-carbon` | `high` |
 
 An explicit `model` or `thought_level` always wins. A follow-up call with a
 `session_id` keeps the model and level of its session.

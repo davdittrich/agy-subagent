@@ -7,7 +7,7 @@ description: Route independent Gemini code reviews, large-context reads, or web-
 
 Use `agy_run` for Gemini 4 or Orchestrator subagents via `agy acp --sandbox`:
 
-- `task_type: "review"` — second-opinion code reviews (`gemini-4-carbon`, high).
+- `task_type: "review"` — second-opinion code reviews (`gemini-4-hydrogen`, high).
 - `task_type: "code"` — implementation or large-context edits
   (`gemini-4-hydrogen`, medium).
 - `task_type: "search"` — web-grounded lookups (`gemini-4-hydrogen`, medium).

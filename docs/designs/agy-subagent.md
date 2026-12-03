@@ -93,7 +93,7 @@ None. All architectural decisions are captured in this document.
 * **When:** Claude Code starts `node "${CLAUDE_PLUGIN_ROOT}/dist/server.cjs"`
   and invokes `agy_run` with `task_type: "review"` and a repository prompt.
 * **Then:** The server spawns `agy acp --sandbox` lazily, routes to
-  `gemini-4-carbon` with `thought_level: "high"`, streams
+  `gemini-4-hydrogen` with `thought_level: "high"`, streams
   `notifications/progress` on ACP updates, and returns compact JSON containing
   `session_id`, `model`, `thought_level`, `response`, `tool_calls_count`,
   `usage`, `duration_ms`, and `stop_reason`.
@@ -244,7 +244,7 @@ Success JSON envelope in `content[0].text` (`isError: false`):
 ```json
 {
   "session_id": "48c46b03-...",
-  "model": "gemini-4-carbon",
+  "model": "gemini-4-hydrogen",
   "thought_level": "high",
   "response": "...",
   "tool_calls_count": 3,
@@ -335,7 +335,7 @@ validation pass (before `session/prompt`), so later `timeout` or
 * **3-way `task_type` ladder:**
   * `search`: `gemini-4-hydrogen` -> `gemini-4-neon` -> `gemini-4-carbon`,
     default `thought_level: "medium"`.
-  * `review`: `gemini-4-carbon` -> `gemini-4-neon` -> `gemini-4-hydrogen`,
+  * `review`: `gemini-4-hydrogen` -> `gemini-4-neon` -> `gemini-4-carbon`,
     default `thought_level: "high"`.
   * `code`: `gemini-4-hydrogen` -> `gemini-4-neon` -> `gemini-4-carbon`,
     default `thought_level: "medium"`.

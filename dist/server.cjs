@@ -36703,7 +36703,7 @@ var TASK_TYPE_LADDERS = {
     defaultThoughtLevel: "medium"
   },
   review: {
-    models: ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"],
+    models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     defaultThoughtLevel: "high"
   },
   code: {
