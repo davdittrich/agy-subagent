@@ -154,6 +154,67 @@ for example `/agy-subagent:agy-review --model carbon --effort xhigh src/acp.ts`.
 The values go to `agy_run` as `model` and `thought_level`. Without a flag, the
 routing defaults apply.
 
+### Examples
+
+**Delegate a bounded task** (`/agy-subagent:agy`)
+
+```text
+/agy-subagent:agy --digest --model neon List every place that spawns a child process, with file:line and the command it runs.
+```
+
+Plain `agy` sends no digest, so `--digest` asks for findings only: file and
+line, no echoed code. `--model neon` replaces the default `gemini-4-hydrogen`
+for this one call. The task suits a delegate because Gemini reads the whole
+tree and Claude's context sees only the short list.
+
+**Look something up** (`/agy-subagent:agy-search`)
+
+```text
+/agy-subagent:agy-search --effort high Which Node.js versions ship a stable fetch, and what changed about proxy support in v22?
+```
+
+The command runs a `search` turn and returns every source URL as agy wrote it.
+It adds none of its own. The question spans two releases, so `--effort high`
+raises the thought level from the `search` default of `medium`.
+
+**Review with a skill, a model, and a focused question** (`/agy-subagent:agy-review`)
+
+```text
+/agy-subagent:agy-review /mattpocock-skills:code-review --model carbon --effort xhigh src/acp.ts and tests/e2e.test.ts: does a timeout leave the session usable for a follow-up?
+```
+
+Four things combine here. The `/mattpocock-skills:code-review` token names a
+skill; Claude passes only that name, and agy reads the skill from its own
+plugin directory. `--model carbon --effort xhigh` buys the deepest pass for one
+hard question, where the default is hydrogen at `high`. The text after the
+files narrows the review to one behavior, so agy checks the timeout path
+instead of skimming the whole file. Digest stays on, because `agy-review`
+digests by default. If agy lacks the skill, it replies `SKILL_NOT_FOUND`;
+`agy plugin list` shows which skills it has.
+
+**Review without a skill, and keep the full reasoning** (`/agy-subagent:agy-review`)
+
+```text
+/agy-subagent:agy-review --no-digest --model neon src/routing.ts: for each input validateRequest accepts, name one value that could crash it, and write a failing test for it.
+```
+
+No skill token means the built-in prompt applies: a critique that asks for
+verified bugs and risks with `file:line`. If you set `AGY_SUBAGENT_REVIEW_SKILL`
+in your environment, that skill applies here instead. `--no-digest` lets agy
+return the test code and its reasoning in full, which a digest would cut. The
+request for failing tests turns the review into something you can run.
+
+**Find the model ids** (`/agy-subagent:agy-models`)
+
+```text
+/agy-subagent:agy-models
+```
+
+The command runs `agy models` and prints only the ids that start with
+`gemini-`. Use one of them as the `--model` value, or pass an alias (`hydrogen`,
+`neon`, `carbon`, `orchestrator`). A wrong id returns `model_not_found` along
+with the same list.
+
 ## Capabilities & Permissions
 
 By default, `agy_run` answers `allow_once` to `session/request_permission`
