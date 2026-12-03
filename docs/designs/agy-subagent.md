@@ -131,7 +131,8 @@ None. All architectural decisions are captured in this document.
   `session_id` locked until its RPC settles or the child exits) and lets new
   calls start a fresh child. Pre-prompt aborts detach or retire immediately
   with `0 ms` grace. On `timeout_ms`, the tool returns `timeout` with partial
-  `usage` (or `null`); on MCP `notifications/cancelled`, the client aborts its
+  `usage` (or `null`) and, when agy had already replied in part, the text so far
+  as `partial_response`; on MCP `notifications/cancelled`, the client aborts its
   call and no MCP tool reply is sent.
 
 ### CUJ 5: Actionable Errors and Opt-In Exec Denial
@@ -484,7 +485,7 @@ falling back to `protocol_error`):
 | `json_schema` set and the reply is not valid JSON or fails validation | `schema_mismatch` | present | Follow up with session_id asking for JSON only. |
 | Overlapping `agy_run` on active `session_id` | `session_busy` | `null` | Wait for the active turn or omit `session_id`. |
 | ACP error or anchored rate-limit/quota `stderr` match | `quota_exhausted` | `null` | Wait for quota reset or lower `thought_level`. |
-| `timeout_ms` elapsed | `timeout` | partial/`null` | Increase `timeout_ms` or narrow the prompt scope. |
+| `timeout_ms` elapsed | `timeout` | partial/`null` | Increase `timeout_ms` or narrow the prompt scope; `partial_response` holds the reply so far. |
 | Bad `AGY_SUBAGENT_ACP_CMD`, non-`ENOENT` spawn error, EOF, `initialize`/prompt `-32602`, >4 MiB line/reply | `protocol_error` | `null` | Check `AGY_SUBAGENT_LOG_FILE` and `agy --version`. |
 
 On MCP `notifications/cancelled`, `@modelcontextprotocol/sdk` suppresses sending

@@ -586,6 +586,19 @@ rl.on("line", async (line) => {
     const delayMs = slowMatch ? Number(slowMatch[1]) : 0;
 
     if (delayMs > 0) {
+      if (promptText.includes("[PARTIAL]")) {
+        writeMsg({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "partial text" },
+            },
+          },
+        });
+      }
       writeMsg({
         jsonrpc: "2.0",
         method: "session/update",

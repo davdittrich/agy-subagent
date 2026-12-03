@@ -28,6 +28,7 @@ describe("skill pointer", () => {
     assert.equal(resolveSkill(undefined, "x:y", "search"), undefined);
     assert.equal(resolveSkill(undefined, undefined, "review"), undefined);
     assert.equal(resolveSkill(undefined, "  ", "review"), undefined);
+    assert.equal(resolveSkill(undefined, "a b`c", "review"), undefined);
   });
 
   it("appends a read-the-skill instruction that names the skill", () => {

@@ -445,6 +445,16 @@ describe("CUJ 3 & CUJ 4: Parallel sessions, overlap guard, cancellation, and tea
         totalTokens: 14,
       });
 
+      const partial = parseToolJson(
+        await client.callTool({
+          name: "agy_run",
+          arguments: { session_id: sid, prompt: "p [PARTIAL] [SLOW:2000]", timeout_ms: 300 },
+        }),
+      );
+      assert.equal(partial.error_code, "timeout");
+      assert.equal(partial.partial_response, "partial text");
+      assert.equal(toBody.partial_response, undefined);
+
       const lineOverflow = await client.callTool({
         name: "agy_run",
         arguments: { prompt: "[OVERFLOW_LINE]" },

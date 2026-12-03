@@ -96,6 +96,13 @@ with fallback `gemini-pro-orchestrator`).
 A wrong `model` id returns `model_not_found`, and its message lists the live
 Gemini ids.
 
+## Timeouts
+
+`agy_run` sets no timeout of its own; pass `timeout_ms` to cap a turn. A real
+review reads many files and can run for a minute or more, so a short cap cuts
+it off. On timeout the result carries `error_code: "timeout"`, the usage so
+far, and `partial_response` with any text agy had already sent.
+
 ## Sessions
 
 Omit `session_id` and agy starts a fresh session with no earlier context. Pass

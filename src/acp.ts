@@ -1495,7 +1495,7 @@ export class AcpRunner {
           error_code: cancelCode,
         });
 
-        return this.makeError(
+        const failed = this.makeError(
           timedOut && !replyOverflowed ? "timeout" : "protocol_error",
           replyOverflowed
             ? "ACP response exceeded 4 MiB limit."
@@ -1506,6 +1506,11 @@ export class AcpRunner {
           timedOut && !replyOverflowed ? (turnState?.lastUsageUpdate ?? null) : null,
           startTime,
         );
+        const partialText = turnState?.responseChunks.join("") ?? "";
+        if (timedOut && !replyOverflowed && partialText && !failed.ok) {
+          failed.error.partial_response = partialText;
+        }
+        return failed;
       }
 
       if (conn && conn.closing) {

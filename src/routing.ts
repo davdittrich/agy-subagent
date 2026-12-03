@@ -67,6 +67,7 @@ export interface AgyRunError {
   session_id: string | null;
   usage: Record<string, unknown> | null;
   duration_ms: number;
+  partial_response?: string;
 }
 
 export const ERROR_HINTS: Record<ErrorCode, string> = {
@@ -77,7 +78,7 @@ export const ERROR_HINTS: Record<ErrorCode, string> = {
     "Pass hydrogen, neon, carbon, orchestrator, or a live Gemini ID.",
   session_busy: "Wait for the active turn or omit session_id.",
   quota_exhausted: "Wait for quota reset or lower thought_level.",
-  timeout: "Increase timeout_ms or narrow the prompt scope.",
+  timeout: "Increase timeout_ms or narrow the prompt scope; partial_response holds the reply so far.",
   protocol_error: "Check AGY_SUBAGENT_LOG_FILE and agy --version.",
   schema_mismatch: "Follow up with session_id asking for JSON only.",
 };
@@ -94,7 +95,9 @@ export function resolveSkill(
 ): string | undefined {
   if (requested) return requested;
   const fallback = envReviewSkill?.trim();
-  return effectiveTaskType === "review" && fallback ? fallback : undefined;
+  return effectiveTaskType === "review" && fallback && SKILL_NAME.test(fallback)
+    ? fallback
+    : undefined;
 }
 
 export function appendSkillContract(prompt: string, skill: string | undefined): string {

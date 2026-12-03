@@ -36668,7 +36668,7 @@ var ERROR_HINTS = {
   model_not_found: "Pass hydrogen, neon, carbon, orchestrator, or a live Gemini ID.",
   session_busy: "Wait for the active turn or omit session_id.",
   quota_exhausted: "Wait for quota reset or lower thought_level.",
-  timeout: "Increase timeout_ms or narrow the prompt scope.",
+  timeout: "Increase timeout_ms or narrow the prompt scope; partial_response holds the reply so far.",
   protocol_error: "Check AGY_SUBAGENT_LOG_FILE and agy --version.",
   schema_mismatch: "Follow up with session_id asking for JSON only."
 };
@@ -36677,7 +36677,7 @@ var SKILL_NAME = /^[A-Za-z0-9_.:-]{1,100}$/;
 function resolveSkill(requested, envReviewSkill, effectiveTaskType) {
   if (requested) return requested;
   const fallback = envReviewSkill?.trim();
-  return effectiveTaskType === "review" && fallback ? fallback : void 0;
+  return effectiveTaskType === "review" && fallback && SKILL_NAME.test(fallback) ? fallback : void 0;
 }
 function appendSkillContract(prompt, skill) {
   if (!skill) return prompt;
@@ -38259,13 +38259,18 @@ var AcpRunner = class {
           duration_ms: duration3,
           error_code: cancelCode
         });
-        return this.makeError(
+        const failed = this.makeError(
           timedOut && !replyOverflowed ? "timeout" : "protocol_error",
           replyOverflowed ? "ACP response exceeded 4 MiB limit." : timedOut ? `agy_run timed out after ${req.timeoutMs} ms.` : "agy_run was cancelled by the client.",
           sid,
           timedOut && !replyOverflowed ? turnState?.lastUsageUpdate ?? null : null,
           startTime
         );
+        const partialText = turnState?.responseChunks.join("") ?? "";
+        if (timedOut && !replyOverflowed && partialText && !failed.ok) {
+          failed.error.partial_response = partialText;
+        }
+        return failed;
       }
       if (conn && conn.closing) {
         await conn.closedPromise;
