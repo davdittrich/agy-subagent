@@ -13,11 +13,39 @@ import {
   classifyError,
   ERROR_HINTS,
   appendOutputContract,
+  appendSkillContract,
+  resolveSkill,
   parseJsonReply,
 } from "../src/routing.js";
 
 const DIGEST_CONTRACT =
   "\n\n---\nOUTPUT CONTRACT (digest): Return ONLY a compressed digest — key findings, decisions, and file:line references. Do NOT echo file contents or restate the input. Omit preamble and narration.\n";
+
+describe("skill pointer", () => {
+  it("resolves an explicit skill first, then the env default for review only", () => {
+    assert.equal(resolveSkill("a:b", "x:y", "review"), "a:b");
+    assert.equal(resolveSkill(undefined, "x:y", "review"), "x:y");
+    assert.equal(resolveSkill(undefined, "x:y", "search"), undefined);
+    assert.equal(resolveSkill(undefined, undefined, "review"), undefined);
+    assert.equal(resolveSkill(undefined, "  ", "review"), undefined);
+  });
+
+  it("appends a read-the-skill instruction that names the skill", () => {
+    const out = appendSkillContract("p", "caveman:caveman-review");
+    assert.ok(out.startsWith("p\n\n---\nSKILL: "));
+    assert.ok(out.includes("`caveman:caveman-review`"));
+    assert.ok(out.includes("SKILL_NOT_FOUND"));
+    assert.equal(appendSkillContract("p", undefined), "p");
+  });
+
+  it("rejects a skill name with unsafe characters", () => {
+    for (const skill of ["a b", "a`b", "", "x".repeat(101), 5]) {
+      const r = validateRequest({ prompt: "p", skill });
+      assert.equal(r.ok, false, String(skill));
+    }
+    assert.equal(validateRequest({ prompt: "p", skill: "a:b-c_d.e" }).ok, true);
+  });
+});
 
 describe("appendOutputContract", () => {
   it("leaves the prompt unchanged with neither option", () => {

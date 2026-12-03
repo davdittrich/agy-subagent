@@ -28,6 +28,7 @@ export interface ValidatedRequest {
   denyExec?: boolean;
   timeoutMs?: number;
   digest: boolean;
+  skill?: string;
   jsonSchema?: Record<string, unknown>;
   jsonValidator?: (input: unknown) => { valid: boolean; errorMessage?: string; data?: unknown };
 }
@@ -83,6 +84,26 @@ export const ERROR_HINTS: Record<ErrorCode, string> = {
 
 const DIGEST_CONTRACT =
   "\n\n---\nOUTPUT CONTRACT (digest): Return ONLY a compressed digest — key findings, decisions, and file:line references. Do NOT echo file contents or restate the input. Omit preamble and narration.\n";
+
+const SKILL_NAME = /^[A-Za-z0-9_.:-]{1,100}$/;
+
+export function resolveSkill(
+  requested: string | undefined,
+  envReviewSkill: string | undefined,
+  effectiveTaskType: TaskType | null,
+): string | undefined {
+  if (requested) return requested;
+  const fallback = envReviewSkill?.trim();
+  return effectiveTaskType === "review" && fallback ? fallback : undefined;
+}
+
+export function appendSkillContract(prompt: string, skill: string | undefined): string {
+  if (!skill) return prompt;
+  return (
+    prompt +
+    `\n\n---\nSKILL: Follow your installed skill \`${skill}\` for this task. Read its SKILL.md and any file it points to; resolve relative paths against that skill's directory. If you have no such skill, reply SKILL_NOT_FOUND and stop.`
+  );
+}
 
 export function appendOutputContract(
   prompt: string,
@@ -232,6 +253,9 @@ export function validateRequest(
   if (obj.digest !== undefined && typeof obj.digest !== "boolean") {
     return invalidError("digest must be a boolean when set.");
   }
+  if (obj.skill !== undefined && (typeof obj.skill !== "string" || !SKILL_NAME.test(obj.skill))) {
+    return invalidError("skill must match [A-Za-z0-9_.:-], 1-100 characters, when set.");
+  }
 
   let jsonSchema: Record<string, unknown> | undefined;
   let jsonValidator: ValidatedRequest["jsonValidator"];
@@ -283,6 +307,7 @@ export function validateRequest(
       denyExec: obj.deny_exec,
       timeoutMs,
       digest: obj.digest ?? false,
+      skill: obj.skill,
       jsonSchema,
       jsonValidator,
     },

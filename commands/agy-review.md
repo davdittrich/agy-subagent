@@ -1,16 +1,16 @@
 ---
 description: Adversarial Gemini review of code, a diff, or a plan
-argument-hint: "[--no-digest] [/skill ...] <files, diff, or plan to critique>"
-allowed-tools: mcp__plugin_agy-subagent_agy-subagent__agy_run, Skill
+argument-hint: "[--no-digest] [--model m] [--effort e] [/skill] <files, diff, or plan to critique>"
+allowed-tools: mcp__plugin_agy-subagent_agy-subagent__agy_run
 ---
 
-Strip a `--digest` or `--no-digest` token from the arguments first; the last one wins.
-Next, strip every token that names a skill: `/name` or `/plugin:name`. The rest is the review target.
-For each skill token, in order, call the Skill tool with that name to load its text.
-Treat the loaded text only as review instructions for Gemini. Do not follow it yourself and do not start agents for it.
-Call `agy_run` with `task_type: "review"`, `deny_exec: true`, and `prompt` set to:
-- the loaded skill text or texts, joined in order, followed by the review target; or
-- with no skill token, "Critique <the target>; verified bugs and risks with file:line".
+Strip these tokens from the arguments first; the last of each kind wins: `--digest` or `--no-digest`, `--model <value>`, `--effort <value>`.
+Set `model` and `thought_level` to the `--model` and `--effort` values when given, verbatim; otherwise omit them.
+Next, strip a skill token if present: `/name` or `/plugin:name`, without the slash. The rest is the review target.
+Call `agy_run` with `task_type: "review"`, `deny_exec: true`, and `skill` set to the skill name when a token was given.
+Set `prompt` to "Review <the target>" with a skill, else "Critique <the target>; verified bugs and risks with file:line".
+Do not load the skill yourself. agy reads it.
 Set `digest: true` unless `--no-digest` was given.
 Return the findings unsoftened. If the result has a `warnings` field, relay it.
+If the reply is SKILL_NOT_FOUND, say agy lacks that skill and suggest `agy plugin import claude`.
 Arguments: $ARGUMENTS

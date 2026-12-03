@@ -16,6 +16,8 @@ import {
   shouldDenyExec,
   validateRequest,
   appendOutputContract,
+  appendSkillContract,
+  resolveSkill,
   parseJsonReply,
   type AgyRunError,
   type AgyRunSuccess,
@@ -1321,7 +1323,14 @@ export class AcpRunner {
         prompt: [
           {
             type: "text",
-            text: appendOutputContract(turnPrompt, req.digest, req.jsonSchema),
+            text: appendOutputContract(
+              appendSkillContract(
+                turnPrompt,
+                resolveSkill(req.skill, process.env.AGY_SUBAGENT_REVIEW_SKILL, effectiveTaskType),
+              ),
+              req.digest,
+              req.jsonSchema,
+            ),
           },
         ],
       });

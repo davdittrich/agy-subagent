@@ -27,6 +27,7 @@ Prefer native `Read`, `Grep`, or `WebSearch` for small local lookups.
   result carries a "deny_exec was not enforced" warning. `deny_exec` does not
   cover edits.
 - Pass `digest: true` for findings with `file:line` and no file echoes.
+- Pass `skill: "plugin:skill"` to have agy follow one of its own skills.
 - Pass `json_schema` to get a validated `structured_output`; a mismatch returns
   `schema_mismatch` and keeps the session.
 - A wrong `model` id returns `model_not_found` with the live ids.

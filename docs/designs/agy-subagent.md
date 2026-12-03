@@ -232,6 +232,11 @@ SDK `-32602` errors:
   Edits are not covered by `deny_exec`.
 * `digest` (boolean, optional): Append a prompt contract that asks for key
   findings with `file:line` references and no file echoes.
+* `skill` (string, optional): Name of an agy-installed skill. `resolveSkill`
+  takes this value, else env `AGY_SUBAGENT_REVIEW_SKILL` on `review` turns;
+  `appendSkillContract` then appends an instruction to read that skill's
+  `SKILL.md` (agy has no skill tool; it uses `read_file`). The name must match
+  `[A-Za-z0-9_.:-]{1,100}`. agy replies `SKILL_NOT_FOUND` when it lacks it.
 * `json_schema` (object, optional): Append a prompt contract for a JSON reply
   that matches the schema. The server validates the reply with Ajv and returns
   the parsed value as `structured_output`. A reply that fails validation

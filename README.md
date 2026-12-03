@@ -108,6 +108,11 @@ omit `session_id`.
 
 - `digest` (boolean): asks for findings with `file:line` references and no file
   echoes.
+- `skill` (string): the name of a skill that agy has installed, as
+  `plugin:skill` or `skill`. The server appends a short instruction that tells
+  agy to read that skill's `SKILL.md` and follow it. agy answers
+  `SKILL_NOT_FOUND` when it lacks the skill. `agy plugin list` shows what agy
+  has; `agy plugin import claude` copies your Claude Code plugins into agy.
 - `json_schema` (object): the server checks the reply against this JSON schema
   and returns the parsed value in `structured_output`. The reply must be bare
   JSON or one fenced `json` block; prose around it fails. A failing reply
@@ -127,15 +132,20 @@ for example `/agy-subagent:agy`.
 | `/agy-subagent:agy-review [--no-digest] <target>` | Run a `review` with `deny_exec`. Digest on unless you pass `--no-digest`. |
 | `/agy-subagent:agy-models` | List live `gemini-` ids from `agy models`. |
 
-`/agy-subagent:agy-review` can take its review prompt from a skill. Name one
-or more skills before the target, for example
-`/agy-subagent:agy-review /caveman:caveman-review src/acp.ts`. Claude loads
-each named skill and sends its text to Gemini as the review instructions.
-Without a skill name, the command asks for a critique with `file:line`
-evidence.
+`/agy-subagent:agy-review` can review by a skill. Name the skill before the
+target, for example
+`/agy-subagent:agy-review /caveman:caveman-review src/acp.ts`. Claude passes
+only the name; agy reads the skill from its own plugin directory. Without a
+skill name, the command asks for a critique with `file:line` evidence, and
+`AGY_SUBAGENT_REVIEW_SKILL` (below) supplies a default skill if set.
 
-Each of the three task commands accepts both flags; the flag that matches the
-default changes nothing. The last flag wins.
+Each of the three task commands accepts both digest flags; the flag that
+matches the default changes nothing. The last flag wins.
+
+They also accept `--model <alias|id>` and `--effort <low|medium|high|xhigh>`,
+for example `/agy-subagent:agy-review --model carbon --effort xhigh src/acp.ts`.
+The values go to `agy_run` as `model` and `thought_level`. Without a flag, the
+routing defaults apply.
 
 ## Capabilities & Permissions
 
@@ -168,6 +178,7 @@ read-only sandbox via `AGY_SUBAGENT_ACP_CMD`. `deny_exec` does not cover edits.
 | `AGY_SUBAGENT_ACP_CMD` | `["agy", "acp", "--sandbox"]` | JSON string array overriding the ACP subprocess command. |
 | `AGY_SUBAGENT_DENY_READONLY_EXEC` | unset | Set to `1` to deny `execute` on non-`code` turns. |
 | `AGY_SUBAGENT_CANCEL_GRACE_MS` | `5000` | Grace window in ms after `session/cancel` before retiring `agy`. |
+| `AGY_SUBAGENT_REVIEW_SKILL` | unset | Default `skill` for `review` turns that pass none. |
 | `AGY_SUBAGENT_LOG_FILE` | unset | Optional path to append JSONL lifecycle events (never logs prompts). |
 
 The `agy acp` child inherits the server's environment except keys that start

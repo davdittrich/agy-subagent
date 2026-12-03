@@ -65,6 +65,12 @@ server.registerTool(
         .boolean()
         .optional()
         .describe("Append a digest contract: findings with file:line, no file echoes."),
+      skill: z
+        .string()
+        .optional()
+        .describe(
+          "Name of an agy-installed skill (plugin:skill or skill) for agy to read and follow. Review turns default to env AGY_SUBAGENT_REVIEW_SKILL. agy replies SKILL_NOT_FOUND if it lacks the skill.",
+        ),
       json_schema: z
         .record(z.string(), z.unknown())
         .optional()

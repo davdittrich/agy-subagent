@@ -750,6 +750,28 @@ describe("output contracts: digest and json_schema", () => {
     });
   });
 
+  it("points agy at a named skill, with AGY_SUBAGENT_REVIEW_SKILL as the review default", async () => {
+    const run = async (env: Record<string, string>, args: Record<string, unknown>) =>
+      withMcpClient(env, async (client) =>
+        parseToolJson(await client.callTool({ name: "agy_run", arguments: args })),
+      );
+    const marker = "SKILL: ";
+    const explicit = await run({}, { prompt: "x", skill: "caveman:caveman-review" });
+    assert.equal(count(explicit.response as string, marker), 1);
+    assert.ok((explicit.response as string).includes("`caveman:caveman-review`"));
+
+    const env = { AGY_SUBAGENT_REVIEW_SKILL: "env:skill" };
+    const dflt = await run(env, { prompt: "x", task_type: "review" });
+    assert.ok((dflt.response as string).includes("`env:skill`"));
+    const win = await run(env, { prompt: "x", task_type: "review", skill: "a:b" });
+    assert.ok((win.response as string).includes("`a:b`"));
+    assert.ok(!(win.response as string).includes("env:skill"));
+    const search = await run(env, { prompt: "x", task_type: "search" });
+    assert.equal(count(search.response as string, marker), 0);
+    const unset = await run({}, { prompt: "x", task_type: "review" });
+    assert.equal(count(unset.response as string, marker), 0);
+  });
+
   it("returns structured_output for valid JSON, even fenced across chunks", async () => {
     await withMcpClient({}, async (client) => {
       const ok = parseToolJson(
