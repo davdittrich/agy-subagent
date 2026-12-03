@@ -51,9 +51,9 @@ flowchart LR
    re-applies `model` and `thought_level`.
 3. **Sibling-safe cancellation:** When a caller aborts or `timeout_ms` expires
    while `session/prompt` runs, `AcpRunner` sends `session/cancel` and waits
-   for `AGY_SUBAGENT_CANCEL_GRACE_MS`. If the child stalls while sibling turns
-   are still running, `AcpRunner` retires that child so healthy siblings finish
-   and new calls spawn a fresh process.
+   for the `cancel_grace_ms` option (default 5 s). If the child stalls while
+   sibling turns are still running, `AcpRunner` retires that child so healthy
+   siblings finish and new calls spawn a fresh process.
 4. **Reply shaping:** Before each `session/prompt`, `appendOutputContract`
    adds the `digest` and `json_schema` contracts to the prompt. When
    `json_schema` is set, `parseJsonReply` and Ajv check the reply, and a
@@ -144,7 +144,7 @@ target, for example
 `/agy-subagent:agy-review /caveman:caveman-review src/acp.ts`. Claude passes
 only the name; agy reads the skill from its own plugin directory. Without a
 skill name, the command asks for a critique with `file:line` evidence, and
-`AGY_SUBAGENT_REVIEW_SKILL` (below) supplies a default skill if set.
+the `review_skill` option (see Configuration) supplies a default skill if set.
 
 Each of the three task commands accepts both digest flags; the flag that
 matches the default changes nothing. The last flag wins.
@@ -199,10 +199,11 @@ digests by default. If agy lacks the skill, it replies `SKILL_NOT_FOUND`;
 ```
 
 No skill token means the built-in prompt applies: a critique that asks for
-verified bugs and risks with `file:line`. If you set `AGY_SUBAGENT_REVIEW_SKILL`
-in your environment, that skill applies here instead. `--no-digest` lets agy
-return the test code and its reasoning in full, which a digest would cut. The
-request for failing tests turns the review into something you can run.
+verified bugs and risks with `file:line`. If you set the `review_skill` option
+(or `AGY_SUBAGENT_REVIEW_SKILL`), that skill applies here instead.
+`--no-digest` lets agy return the test code and its reasoning in full, which a
+digest would cut. The request for failing tests turns the review into
+something you can run.
 
 **Find the model ids** (`/agy-subagent:agy-models`)
 
@@ -226,7 +227,8 @@ callbacks (`allow_always` is never selected). The subagent can:
 
 To reject `execute` permissions (`reject_once`, failing closed to `cancelled`):
 
-- Set `AGY_SUBAGENT_DENY_READONLY_EXEC=1` to deny `execute` on `search`,
+- Set the `deny_readonly_exec` option to `on` (or
+  `AGY_SUBAGENT_DENY_READONLY_EXEC=1`) to deny `execute` on `search`,
   `review`, and uncached cold-resume calls (`code` stays allowed unless
   `deny_exec: true`).
 - Pass `deny_exec: true` per call to deny `execute` on any `task_type`, or
@@ -237,7 +239,7 @@ To reject `execute` permissions (`reject_once`, failing closed to `cancelled`):
 `always-proceed`, agy skips every permission request and runs commands
 unchecked. The result then carries a `warnings` entry starting with
 "deny_exec was not enforced". For hard enforcement, wrap the child with a
-read-only sandbox via `AGY_SUBAGENT_ACP_CMD`. `deny_exec` does not cover edits.
+read-only sandbox via the `acp_cmd` option. `deny_exec` does not cover edits.
 
 ## Configuration
 
@@ -280,8 +282,9 @@ says `sbox: mount /media: operation not permitted`. List such mounts with
   namespace; the server probes it once and otherwise runs agy unwrapped. A
   mount that holds the session `cwd` or `$HOME` stays visible, because hiding
   it would remove them.
-- A command you set in `AGY_SUBAGENT_ACP_CMD` is never wrapped. To wrap it
-  yourself, put `bwrap --bind / / --dev-bind /dev /dev --proc /proc
+- A command you set in `acp_cmd` (or `AGY_SUBAGENT_ACP_CMD`) is never
+  wrapped. To wrap it yourself, put
+  `bwrap --bind / / --dev-bind /dev /dev --proc /proc
   --die-with-parent --tmpfs /media` in front of it, as separate JSON array
   items.
 - When a tool call fails, the result carries `tool_errors` (`tool`, `error`,
