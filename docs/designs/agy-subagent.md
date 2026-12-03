@@ -193,6 +193,14 @@ None. All architectural decisions are captured in this document.
   logs non-fatal protocol errors via the server error hook without exiting, and
   wires `stdin` close/error, `stdout` broken-pipe errors, server close, and
   `SIGINT`/`SIGTERM` to `runner.shutdown()` followed by clean exit.
+* **Settings (`readSetting`):** `.claude-plugin/plugin.json` declares
+  `userConfig` options (`acp_cmd`, `deny_readonly_exec`, `cancel_grace_ms`,
+  `review_skill`, `log_file`) and maps each into the server's `env` as
+  `AGY_SUBAGENT_CFG_<NAME>`. `readSetting` in `src/routing.ts` is the only
+  reader: a non-empty config value beats `AGY_SUBAGENT_<NAME>`. For
+  `deny_readonly_exec`, `on` becomes `1`, `off` becomes `0`, and `inherit`
+  falls through. Every option has a default, so an unset option still spawns
+  the server.
 * **Two-adapter seam (`AGY_SUBAGENT_ACP_CMD`):** Subprocess stdio is the
   single external **Seam**. **Adapter** 1 is `agy acp --sandbox`; **Adapter** 2
   is `tests/fake-acp.mjs`. All tests cross this real seam, giving **Leverage**

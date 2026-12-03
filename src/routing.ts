@@ -606,6 +606,20 @@ export function buildTurn1PromptAndMeta(
   return { prompt: `${nextPrompt}\n\n${conciseHint}` };
 }
 
+const DENY_CHOICE: Record<string, string> = { on: "1", off: "0" };
+
+// Plugin config (userConfig, exported as AGY_SUBAGENT_CFG_<NAME>) beats AGY_SUBAGENT_<NAME>.
+export function readSetting(
+  name: string,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  const cfg = env[`AGY_SUBAGENT_CFG_${name}`]?.trim();
+  if (cfg && cfg !== "inherit") {
+    return name === "DENY_READONLY_EXEC" ? (DENY_CHOICE[cfg] ?? cfg) : cfg;
+  }
+  return env[`AGY_SUBAGENT_${name}`];
+}
+
 export function shouldDenyExec(
   denyExec: boolean | undefined,
   envDenyReadonlyExec: string | undefined,

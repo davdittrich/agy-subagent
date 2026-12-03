@@ -782,6 +782,30 @@ describe("output contracts: digest and json_schema", () => {
     assert.equal(count(unset.response as string, marker), 0);
   });
 
+  it("lets plugin config values (AGY_SUBAGENT_CFG_*) override the environment", async () => {
+    const run = (env: Record<string, string>, args: Record<string, unknown>) =>
+      withMcpClient(env, async (client) =>
+        parseToolJson(await client.callTool({ name: "agy_run", arguments: args })),
+      );
+    const skill = await run(
+      { AGY_SUBAGENT_REVIEW_SKILL: "env:skill", AGY_SUBAGENT_CFG_REVIEW_SKILL: "cfg:skill" },
+      { prompt: "x", task_type: "review" },
+    );
+    assert.ok((skill.response as string).includes("`cfg:skill`"));
+    assert.ok(!(skill.response as string).includes("env:skill"));
+
+    // env command is bogus; only the config command can start a child
+    const viaCfg = await run(
+      {
+        AGY_SUBAGENT_ACP_CMD: JSON.stringify(["/nonexistent/agy"]),
+        AGY_SUBAGENT_CFG_ACP_CMD: JSON.stringify([process.execPath, fakeAcpPath]),
+      },
+      { prompt: "x" },
+    );
+    assert.equal(viaCfg.error_code, undefined);
+    assert.ok(typeof viaCfg.session_id === "string");
+  });
+
   it("returns structured_output for valid JSON, even fenced across chunks", async () => {
     await withMcpClient({}, async (client) => {
       const ok = parseToolJson(

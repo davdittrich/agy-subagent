@@ -22,7 +22,47 @@
       "command": "node",
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/dist/server.cjs"
-      ]
+      ],
+      "env": {
+        "AGY_SUBAGENT_CFG_ACP_CMD": "${user_config.acp_cmd}",
+        "AGY_SUBAGENT_CFG_DENY_READONLY_EXEC": "${user_config.deny_readonly_exec}",
+        "AGY_SUBAGENT_CFG_REVIEW_SKILL": "${user_config.review_skill}",
+        "AGY_SUBAGENT_CFG_CANCEL_GRACE_MS": "${user_config.cancel_grace_ms}",
+        "AGY_SUBAGENT_CFG_LOG_FILE": "${user_config.log_file}"
+      }
+    }
+  },
+  "userConfig": {
+    "review_skill": {
+      "type": "string",
+      "title": "Default review skill",
+      "description": "agy skill that review turns follow, as plugin:skill or skill. Empty: use the AGY_SUBAGENT_REVIEW_SKILL variable, else the built-in critique.",
+      "default": ""
+    },
+    "deny_readonly_exec": {
+      "type": "string",
+      "title": "Deny shell commands on search and review",
+      "description": "on: reject execute permissions on search, review, and cold-resume turns. off: allow. inherit: use AGY_SUBAGENT_DENY_READONLY_EXEC. Holds only when agy asks for permission.",
+      "options": ["inherit", "on", "off"],
+      "default": "inherit"
+    },
+    "cancel_grace_ms": {
+      "type": "string",
+      "title": "Cancel grace (ms)",
+      "description": "Milliseconds to wait after session/cancel before retiring agy. Empty: use AGY_SUBAGENT_CANCEL_GRACE_MS, else 5000.",
+      "default": ""
+    },
+    "log_file": {
+      "type": "string",
+      "title": "Lifecycle log file",
+      "description": "Path to append JSONL lifecycle events (never logs prompts). Empty: use AGY_SUBAGENT_LOG_FILE.",
+      "default": ""
+    },
+    "acp_cmd": {
+      "type": "string",
+      "title": "ACP command override",
+      "description": "JSON string array that replaces the agy acp command, for example [\"agy\",\"acp\",\"--sandbox\"]. Empty: use AGY_SUBAGENT_ACP_CMD, else the default.",
+      "default": ""
     }
   }
 }

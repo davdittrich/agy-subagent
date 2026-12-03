@@ -14,12 +14,38 @@ import {
   ERROR_HINTS,
   appendOutputContract,
   appendSkillContract,
+  readSetting,
   resolveSkill,
   parseJsonReply,
 } from "../src/routing.js";
 
 const DIGEST_CONTRACT =
   "\n\n---\nOUTPUT CONTRACT (digest): Return ONLY a compressed digest — key findings, decisions, and file:line references. Do NOT echo file contents or restate the input. Omit preamble and narration.\n";
+
+describe("readSetting", () => {
+  it("lets a non-empty plugin config value override the environment variable", () => {
+    const env = { AGY_SUBAGENT_CFG_LOG_FILE: " /c.log ", AGY_SUBAGENT_LOG_FILE: "/e.log" };
+    assert.equal(readSetting("LOG_FILE", env), "/c.log");
+    assert.equal(readSetting("LOG_FILE", { AGY_SUBAGENT_LOG_FILE: "/e.log" }), "/e.log");
+    assert.equal(
+      readSetting("LOG_FILE", { AGY_SUBAGENT_CFG_LOG_FILE: "  ", AGY_SUBAGENT_LOG_FILE: "/e.log" }),
+      "/e.log",
+    );
+    assert.equal(readSetting("LOG_FILE", {}), undefined);
+  });
+
+  it("maps the deny_readonly_exec choices and falls back on inherit", () => {
+    const read = (cfg: string, env?: string) =>
+      readSetting("DENY_READONLY_EXEC", {
+        AGY_SUBAGENT_CFG_DENY_READONLY_EXEC: cfg,
+        AGY_SUBAGENT_DENY_READONLY_EXEC: env,
+      });
+    assert.equal(read("on", "0"), "1");
+    assert.equal(read("off", "1"), "0");
+    assert.equal(read("inherit", "1"), "1");
+    assert.equal(read("inherit"), undefined);
+  });
+});
 
 describe("skill pointer", () => {
   it("resolves an explicit skill first, then the env default for review only", () => {

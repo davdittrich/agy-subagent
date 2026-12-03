@@ -37049,6 +37049,14 @@ ${nextPrompt}`;
 
 ${conciseHint}` };
 }
+var DENY_CHOICE = { on: "1", off: "0" };
+function readSetting(name, env = process.env) {
+  const cfg = env[`AGY_SUBAGENT_CFG_${name}`]?.trim();
+  if (cfg && cfg !== "inherit") {
+    return name === "DENY_READONLY_EXEC" ? DENY_CHOICE[cfg] ?? cfg : cfg;
+  }
+  return env[`AGY_SUBAGENT_${name}`];
+}
 function shouldDenyExec(denyExec, envDenyReadonlyExec, effectiveTaskType) {
   if (denyExec !== void 0) return denyExec;
   return envDenyReadonlyExec === "1" && effectiveTaskType !== "code";
@@ -37554,7 +37562,7 @@ var AcpRunner = class {
   shuttingDown = false;
   shutdownPromise = null;
   logEvent(event, fields = {}) {
-    const logPath = process.env.AGY_SUBAGENT_LOG_FILE;
+    const logPath = readSetting("LOG_FILE");
     if (!logPath || logPath.trim().length === 0) return;
     const line = JSON.stringify({
       ts: (/* @__PURE__ */ new Date()).toISOString(),
@@ -37706,7 +37714,7 @@ var AcpRunner = class {
     }
     const req = validated.value;
     const cmdParsed = resolveAcpCmd(
-      process.env.AGY_SUBAGENT_ACP_CMD,
+      readSetting("ACP_CMD"),
       readMountinfo,
       canWrap,
       [req.cwdNormalized, process.env.HOME ?? ""]
@@ -38081,7 +38089,7 @@ var AcpRunner = class {
       });
       const denyExec = shouldDenyExec(
         req.denyExec,
-        process.env.AGY_SUBAGENT_DENY_READONLY_EXEC,
+        readSetting("DENY_READONLY_EXEC"),
         effectiveTaskType
       );
       turnState = {
@@ -38120,7 +38128,7 @@ var AcpRunner = class {
             text: appendOutputContract(
               appendSkillContract(
                 turnPrompt,
-                resolveSkill(req.skill, process.env.AGY_SUBAGENT_REVIEW_SKILL, effectiveTaskType)
+                resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType)
               ),
               req.digest,
               req.jsonSchema
@@ -38205,9 +38213,7 @@ var AcpRunner = class {
             duration_ms: Date.now() - startTime,
             error_code: cancelCode
           });
-          const graceMs = parseCancelGraceMs(
-            process.env.AGY_SUBAGENT_CANCEL_GRACE_MS
-          );
+          const graceMs = parseCancelGraceMs(readSetting("CANCEL_GRACE_MS"));
           const settled = await Promise.race([
             conn.closedPromise.then(() => true),
             activePromptPromise ? activePromptPromise.then(

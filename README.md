@@ -241,13 +241,24 @@ read-only sandbox via `AGY_SUBAGENT_ACP_CMD`. `deny_exec` does not cover edits.
 
 ## Configuration
 
-| Environment Variable | Default | Description |
-| --- | --- | --- |
-| `AGY_SUBAGENT_ACP_CMD` | `["agy", "acp", "--sandbox"]` | JSON string array overriding the ACP subprocess command. |
-| `AGY_SUBAGENT_DENY_READONLY_EXEC` | unset | Set to `1` to deny `execute` on non-`code` turns. |
-| `AGY_SUBAGENT_CANCEL_GRACE_MS` | `5000` | Grace window in ms after `session/cancel` before retiring `agy`. |
-| `AGY_SUBAGENT_REVIEW_SKILL` | unset | Default `skill` for `review` turns that pass none. |
-| `AGY_SUBAGENT_LOG_FILE` | unset | Optional path to append JSONL lifecycle events (never logs prompts). |
+Set each option in Claude Code's plugin settings: open `/config` and find the
+`agy-subagent` rows, or edit `pluginConfigs["agy-subagent@agy-subagent"].options`
+in your user `settings.json`. A value set there overrides the environment
+variable of the same setting. An empty or `inherit` value falls through to the
+variable, and then to the default.
+
+| Plugin option | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `acp_cmd` | `AGY_SUBAGENT_ACP_CMD` | `["agy", "acp", "--sandbox"]` | JSON string array overriding the ACP subprocess command. |
+| `deny_readonly_exec` | `AGY_SUBAGENT_DENY_READONLY_EXEC` | `inherit` | `on` denies `execute` on non-`code` turns, `off` allows it. The variable takes `1` for on. |
+| `cancel_grace_ms` | `AGY_SUBAGENT_CANCEL_GRACE_MS` | `5000` | Grace window in ms after `session/cancel` before retiring `agy`. |
+| `review_skill` | `AGY_SUBAGENT_REVIEW_SKILL` | unset | Default `skill` for `review` turns that pass none. |
+| `log_file` | `AGY_SUBAGENT_LOG_FILE` | unset | Optional path to append JSONL lifecycle events (never logs prompts). |
+
+Claude Code hands each option to the server as `AGY_SUBAGENT_CFG_<NAME>`;
+`readSetting` in `src/routing.ts` picks that value before the plain variable.
+Restart Claude Code after a change, because the server reads its settings at
+start.
 
 The `agy acp` child inherits the server's environment except keys that start
 with `CLAUDE_PLUGIN_`, so agy does not expand this plugin's directory in other

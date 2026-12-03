@@ -17,6 +17,7 @@ import {
   validateRequest,
   appendOutputContract,
   appendSkillContract,
+  readSetting,
   resolveSkill,
   parseJsonReply,
   type AgyRunError,
@@ -668,7 +669,7 @@ export class AcpRunner {
       error_code?: ErrorCode | "cancelled" | null;
     } = {},
   ): void {
-    const logPath = process.env.AGY_SUBAGENT_LOG_FILE;
+    const logPath = readSetting("LOG_FILE");
     if (!logPath || logPath.trim().length === 0) return;
     const line = JSON.stringify({
       ts: new Date().toISOString(),
@@ -871,7 +872,7 @@ export class AcpRunner {
     const req: ValidatedRequest = validated.value;
 
     const cmdParsed = resolveAcpCmd(
-      process.env.AGY_SUBAGENT_ACP_CMD,
+      readSetting("ACP_CMD"),
       readMountinfo,
       canWrap,
       [req.cwdNormalized, process.env.HOME ?? ""],
@@ -1284,7 +1285,7 @@ export class AcpRunner {
 
       const denyExec = shouldDenyExec(
         req.denyExec,
-        process.env.AGY_SUBAGENT_DENY_READONLY_EXEC,
+        readSetting("DENY_READONLY_EXEC"),
         effectiveTaskType,
       );
 
@@ -1326,7 +1327,7 @@ export class AcpRunner {
             text: appendOutputContract(
               appendSkillContract(
                 turnPrompt,
-                resolveSkill(req.skill, process.env.AGY_SUBAGENT_REVIEW_SKILL, effectiveTaskType),
+                resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType),
               ),
               req.digest,
               req.jsonSchema,
@@ -1436,9 +1437,7 @@ export class AcpRunner {
             error_code: cancelCode,
           });
 
-          const graceMs = parseCancelGraceMs(
-            process.env.AGY_SUBAGENT_CANCEL_GRACE_MS,
-          );
+          const graceMs = parseCancelGraceMs(readSetting("CANCEL_GRACE_MS"));
           const settled = await Promise.race([
             conn.closedPromise.then(() => true),
             activePromptPromise
