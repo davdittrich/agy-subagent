@@ -227,7 +227,7 @@ class ChildConn {
             fs: { readTextFile: false, writeTextFile: false },
             terminal: false,
           },
-          clientInfo: { name: "agy-subagent", version: "0.1.1" },
+          clientInfo: { name: "agy-subagent", version: "0.2.0" },
         })
           .then((res) => {
             const initRes = res as Record<string, unknown> | null;
