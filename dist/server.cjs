@@ -37234,7 +37234,7 @@ var ChildConn = class {
             fs: { readTextFile: false, writeTextFile: false },
             terminal: false
           },
-          clientInfo: { name: "agy-subagent", version: "0.2.3" }
+          clientInfo: { name: "agy-subagent", version: "0.2.4" }
         }).then((res) => {
           const initRes = res;
           const agentCaps = initRes?.agentCapabilities;
@@ -38349,7 +38349,7 @@ var AcpRunner = class {
 var runner = new AcpRunner();
 var server = new McpServer({
   name: "agy-subagent",
-  version: "0.2.3"
+  version: "0.2.4"
 });
 server.registerTool(
   "agy_run",

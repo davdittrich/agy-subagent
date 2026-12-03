@@ -7,7 +7,7 @@ const runner = new AcpRunner();
 
 const server = new McpServer({
   name: "agy-subagent",
-  version: "0.2.3",
+  version: "0.2.4",
 });
 
 server.registerTool(
