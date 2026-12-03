@@ -127,6 +127,13 @@ for example `/agy-subagent:agy`.
 | `/agy-subagent:agy-review [--no-digest] <target>` | Run a `review` with `deny_exec`. Digest on unless you pass `--no-digest`. |
 | `/agy-subagent:agy-models` | List live `gemini-` ids from `agy models`. |
 
+`/agy-subagent:agy-review` can take its review prompt from a skill. Name one
+or more skills before the target, for example
+`/agy-subagent:agy-review /caveman:caveman-review src/acp.ts`. Claude loads
+each named skill and sends its text to Gemini as the review instructions.
+Without a skill name, the command asks for a critique with `file:line`
+evidence.
+
 Each of the three task commands accepts both flags; the flag that matches the
 default changes nothing. The last flag wins.
 
