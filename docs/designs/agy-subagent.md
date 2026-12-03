@@ -14,7 +14,7 @@ warm, multi-turn subagents. A bundled Node.js (>= 20) TypeScript server
 (`dist/server.cjs`) adapts MCP stdio (`@modelcontextprotocol/sdk`) for Claude
 Code to ACP NDJSON over stdio against `agy acp`.
 
-Installing the plugin wires `.mcp.json` automatically via
+Installing the plugin wires the inline `mcpServers` entry of `plugin.json` via
 `node "${CLAUDE_PLUGIN_ROOT}/dist/server.cjs"`. Because `esbuild` bundles the
 server into one self-contained CommonJS file committed to the repository, users
 need no `npm install`, no binary downloads, and no compiler. The plugin exposes
@@ -760,10 +760,12 @@ includes the bounded `stderr` tail when available.
   "agy-subagent"`, `owner: {"name": "Dennis Alexis Valin Dittrich"}`, and
   `plugins: [{"name": "agy-subagent", "source": "./"}]`.
 
-#### 11. `.mcp.json` (Create)
+#### 11. `.claude-plugin/plugin.json` `mcpServers` (Create)
 
-* **Type / Scope:** Claude Code MCP server configuration.
-* **Proposed Changes:** Wrap `"agy-subagent"` under top-level `"mcpServers"`
+* **Type / Scope:** Claude Code MCP server configuration, inline in the
+  manifest. A root `.mcp.json` is not used: Claude Code also reads it as
+  project config inside this repo, where `${CLAUDE_PLUGIN_ROOT}` is unset.
+* **Proposed Changes:** Declare `"agy-subagent"` under top-level `"mcpServers"`
   with `"command": "node"` and `"args":
   ["${CLAUDE_PLUGIN_ROOT}/dist/server.cjs"]`.
 

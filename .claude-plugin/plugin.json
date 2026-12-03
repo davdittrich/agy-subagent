@@ -16,5 +16,13 @@
   ],
   "skills": [
     "./skills/agy-subagent"
-  ]
+  ],
+  "mcpServers": {
+    "agy-subagent": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/server.cjs"
+      ]
+    }
+  }
 }
