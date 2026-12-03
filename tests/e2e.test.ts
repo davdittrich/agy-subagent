@@ -45,6 +45,18 @@ function parseToolJson(res: Awaited<ReturnType<Client["callTool"]>>): Record<str
 }
 
 describe("CUJ 1: Cold single-turn agy_run tracer bullet", () => {
+  it("defaults code and search turns to gemini-4-hydrogen/medium", async () => {
+    await withMcpClient({}, async (client) => {
+      for (const args of [{ prompt: "hi" }, { prompt: "hi", task_type: "search" }]) {
+        const res = await client.callTool({ name: "agy_run", arguments: args });
+        assert.equal(res.isError, false);
+        const body = parseToolJson(res);
+        assert.equal(body.model, "gemini-4-hydrogen");
+        assert.equal(body.thought_level, "medium");
+      }
+    });
+  });
+
   it("routes review to gemini-4-carbon/high, emits progress, and respects verbose flag", async () => {
     await withMcpClient({}, async (client) => {
       const progressEvents: unknown[] = [];
@@ -501,7 +513,7 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
               arguments: { prompt: "[PERM_EXEC]", task_type: "review" },
             }),
           );
-          assert.ok((rReview.response as string).includes('"optionId":"opt-reject"'));
+          assert.ok((rReview.response as string).includes('"optionId":"deny"'));
 
           // code + env=1 -> allow_once
           const rCode = parseToolJson(
@@ -510,7 +522,7 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
               arguments: { prompt: "[PERM_EXEC]", task_type: "code" },
             }),
           );
-          assert.ok((rCode.response as string).includes('"optionId":"opt-allow"'));
+          assert.ok((rCode.response as string).includes('"optionId":"allow"'));
 
           // review + env=1 + deny_exec:false -> allow_once
           const rOverrideAllow = parseToolJson(
@@ -524,7 +536,7 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
             }),
           );
           assert.ok(
-            (rOverrideAllow.response as string).includes('"optionId":"opt-allow"'),
+            (rOverrideAllow.response as string).includes('"optionId":"allow"'),
           );
 
           // code + deny_exec:true -> reject_once
@@ -539,7 +551,7 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
             }),
           );
           assert.ok(
-            (rOverrideDeny.response as string).includes('"optionId":"opt-reject"'),
+            (rOverrideDeny.response as string).includes('"optionId":"deny"'),
           );
 
           // Cold uncached resume with task_type omitted (null) + env=1 -> fail-closed reject_once
@@ -553,7 +565,7 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
               },
             }),
           );
-          assert.ok((rCold.response as string).includes('"optionId":"opt-reject"'));
+          assert.ok((rCold.response as string).includes('"optionId":"deny"'));
 
           // allow_always excluded -> cancelled
           const rAlwaysOnly = parseToolJson(
@@ -581,6 +593,29 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
     }
   });
 
+  it("warns when deny_exec cannot be enforced because agy never asked (always-proceed)", async () => {
+    await withMcpClient({}, async (client) => {
+      const denied = parseToolJson(
+        await client.callTool({
+          name: "agy_run",
+          arguments: { prompt: "[AGY_ALWAYS_PROCEED]", deny_exec: true },
+        }),
+      );
+      const warnings = (denied.warnings ?? []) as string[];
+      assert.ok(warnings.some((w) => /deny_exec was not enforced/.test(w)));
+      assert.ok(warnings.some((w) => /toolPermission/.test(w)));
+
+      const open = parseToolJson(
+        await client.callTool({
+          name: "agy_run",
+          arguments: { prompt: "[AGY_ALWAYS_PROCEED]" },
+        }),
+      );
+      const openWarnings = (open.warnings ?? []) as string[];
+      assert.ok(!openWarnings.some((w) => /deny_exec was not enforced/.test(w)));
+    });
+  });
+
   it("maps all remaining reachable MCP error codes with exact hints and session_id", async () => {
     await withMcpClient({}, async (client) => {
       // model_not_found
@@ -590,6 +625,9 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
       });
       assert.equal(mnf.isError, true);
       assert.equal(parseToolJson(mnf).error_code, "model_not_found");
+      const mnfMsg = parseToolJson(mnf).message as string;
+      assert.match(mnfMsg, /Live Gemini models: gemini-4-hydrogen, /);
+      assert.ok(!/Live Gemini models:.*claude-/.test(mnfMsg));
       assert.equal(parseToolJson(mnf).session_id, null);
 
       // invalid_request on cold unknown session (-32002)
@@ -681,5 +719,79 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
         assert.equal(parseToolJson(res).error_code, "protocol_error");
       },
     );
+  });
+});
+
+describe("output contracts: digest and json_schema", () => {
+  const count = (s: string, needle: string) => s.split(needle).length - 1;
+  const schema = {
+    type: "object",
+    properties: { c: { type: "string" } },
+    required: ["c"],
+  };
+
+  it("appends the digest contract once per turn, only when digest is true", async () => {
+    await withMcpClient({}, async (client) => {
+      const t1 = parseToolJson(
+        await client.callTool({ name: "agy_run", arguments: { prompt: "look", digest: true } }),
+      );
+      assert.equal(count(t1.response as string, "OUTPUT CONTRACT (digest)"), 1);
+      const t2 = parseToolJson(
+        await client.callTool({
+          name: "agy_run",
+          arguments: { prompt: "again", digest: true, session_id: t1.session_id as string },
+        }),
+      );
+      assert.equal(count(t2.response as string, "OUTPUT CONTRACT (digest)"), 1);
+      const plain = parseToolJson(
+        await client.callTool({ name: "agy_run", arguments: { prompt: "look" } }),
+      );
+      assert.equal(count(plain.response as string, "OUTPUT CONTRACT"), 0);
+    });
+  });
+
+  it("returns structured_output for valid JSON, even fenced across chunks", async () => {
+    await withMcpClient({}, async (client) => {
+      const ok = parseToolJson(
+        await client.callTool({
+          name: "agy_run",
+          arguments: { prompt: "[JSON_OK]", json_schema: schema },
+        }),
+      );
+      assert.deepEqual(ok.structured_output, { c: "red" });
+    });
+  });
+
+  it("returns schema_mismatch and keeps the session on bad or non-JSON replies", async () => {
+    await withMcpClient({}, async (client) => {
+      const bad = await client.callTool({
+        name: "agy_run",
+        arguments: { prompt: "[JSON_BAD]", json_schema: schema },
+      });
+      assert.equal(bad.isError, true);
+      const badJson = parseToolJson(bad);
+      assert.equal(badJson.error_code, "schema_mismatch");
+      assert.notEqual(badJson.session_id, null);
+      assert.equal(badJson.hint, "Follow up with session_id asking for JSON only.");
+
+      const echo = await client.callTool({
+        name: "agy_run",
+        arguments: { prompt: "plain", json_schema: schema },
+      });
+      assert.equal(echo.isError, true);
+      assert.equal(parseToolJson(echo).error_code, "schema_mismatch");
+      assert.match(parseToolJson(echo).message as string, /reply is not JSON; reply starts: pid=/);
+    });
+  });
+
+  it("rejects an uncompilable json_schema before any agy call", async () => {
+    await withMcpClient({ AGY_SUBAGENT_ACP_CMD: '["/nonexistent/agy"]' }, async (client) => {
+      const res = await client.callTool({
+        name: "agy_run",
+        arguments: { prompt: "x", json_schema: { $ref: "#/nope" } },
+      });
+      assert.equal(res.isError, true);
+      assert.equal(parseToolJson(res).error_code, "invalid_request");
+    });
   });
 });

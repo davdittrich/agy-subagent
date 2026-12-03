@@ -12,7 +12,65 @@ import {
   shouldDenyExec,
   classifyError,
   ERROR_HINTS,
+  appendOutputContract,
+  parseJsonReply,
 } from "../src/routing.js";
+
+const DIGEST_CONTRACT =
+  "\n\n---\nOUTPUT CONTRACT (digest): Return ONLY a compressed digest — key findings, decisions, and file:line references. Do NOT echo file contents or restate the input. Omit preamble and narration.\n";
+
+describe("appendOutputContract", () => {
+  it("leaves the prompt unchanged with neither option", () => {
+    assert.equal(appendOutputContract("p", false), "p");
+  });
+
+  it("appends the digest contract once, last", () => {
+    assert.equal(appendOutputContract("p", true), "p" + DIGEST_CONTRACT);
+  });
+
+  it("appends the json contract after the digest contract", () => {
+    const schema = { type: "object" };
+    const json =
+      "\n\n---\nOUTPUT CONTRACT (json): Return ONLY one JSON value that validates against this JSON Schema. No prose, no code fence.\n" +
+      JSON.stringify(schema);
+    assert.equal(appendOutputContract("p", false, schema), "p" + json);
+    assert.equal(appendOutputContract("p", true, schema), "p" + DIGEST_CONTRACT + json);
+  });
+});
+
+describe("parseJsonReply", () => {
+  it("parses bare and fenced JSON", () => {
+    assert.deepEqual(parseJsonReply('{"c":"red"}'), { c: "red" });
+    assert.deepEqual(parseJsonReply('```json\n{"c":"red"}\n```\n'), { c: "red" });
+  });
+
+  it("returns undefined for prose, even prose that contains JSON", () => {
+    assert.equal(parseJsonReply("no json here"), undefined);
+    assert.equal(parseJsonReply("{broken"), undefined);
+    assert.equal(parseJsonReply('Here: {"c":"red"} done'), undefined);
+    assert.equal(parseJsonReply("see [1,2] ok"), undefined);
+  });
+});
+
+describe("validateRequest digest and json_schema", () => {
+  it("accepts digest boolean and rejects other types", () => {
+    const ok = validateRequest({ prompt: "p", digest: true });
+    assert.equal(ok.ok && ok.value.digest, true);
+    const bad = validateRequest({ prompt: "p", digest: "yes" });
+    assert.equal(bad.ok, false);
+    if (!bad.ok) assert.equal(bad.error.error_code, "invalid_request");
+  });
+
+  it("rejects non-object and uncompilable json_schema", () => {
+    for (const json_schema of ["x", [1], null]) {
+      const r = validateRequest({ prompt: "p", json_schema });
+      assert.equal(r.ok, false);
+    }
+    const r = validateRequest({ prompt: "p", json_schema: { $ref: "#/nope" } });
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.match(r.error.message, /^json_schema is not a valid JSON Schema: /);
+  });
+});
 
 describe("validateRequest", () => {
   it("accepts minimal valid request with defaults", () => {
@@ -155,6 +213,24 @@ describe("isGeminiModel and resolveModel", () => {
     if (!r2.ok) assert.equal(r2.error_code, "model_not_found");
   });
 
+  it("lists live Gemini ids in every model_not_found message", () => {
+    const want =
+      "Live Gemini models: gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon, gemini-pro-orchestrator-neon.";
+    for (const requestedModel of ["claude-sonnet-5.5", "gemini-99-unknown"]) {
+      const r = resolveModel({ requestedModel, taskType: "code", liveModels: live, currentModel: null });
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.ok(r.message.endsWith(want), r.message);
+    }
+    const noAlias = resolveModel({
+      requestedModel: "carbon",
+      taskType: "code",
+      liveModels: ["gemini-4-neon"],
+      currentModel: null,
+    });
+    assert.equal(noAlias.ok, false);
+    if (!noAlias.ok) assert.ok(noAlias.message.endsWith("Live Gemini models: gemini-4-neon."));
+  });
+
   it("rejects when zero live Gemini models are available", () => {
     const res = resolveModel({
       requestedModel: undefined,
@@ -222,7 +298,16 @@ describe("isGeminiModel and resolveModel", () => {
         liveModels: ["gemini-4-carbon", "gemini-4-hydrogen"],
         currentModel: null,
       }),
-      { ok: true, model: "gemini-4-carbon" },
+      { ok: true, model: "gemini-4-hydrogen" },
+    );
+    assert.deepEqual(
+      resolveModel({
+        requestedModel: undefined,
+        taskType: "code",
+        liveModels: ["gemini-4-carbon", "gemini-4-neon"],
+        currentModel: null,
+      }),
+      { ok: true, model: "gemini-4-neon" },
     );
     assert.deepEqual(
       resolveModel({

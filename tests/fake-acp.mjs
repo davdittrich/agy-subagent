@@ -70,7 +70,7 @@ function buildConfigOptions(session) {
 function buildModelsField(session) {
   return {
     currentModelId: session.model,
-    availableModels: DEFAULT_MODELS.map((m) => ({ modelId: m })),
+    availableModels: DEFAULT_MODELS.map((m) => ({ modelId: m, name: m })),
   };
 }
 
@@ -363,7 +363,8 @@ rl.on("line", async (line) => {
       }
     }
 
-    if (promptText.includes("[PERM_EXEC]")) {
+    if (promptText.includes("[AGY_ALWAYS_PROCEED]")) {
+      // agy with toolPermission=always-proceed: runs the command, never asks.
       writeMsg({
         jsonrpc: "2.0",
         method: "session/update",
@@ -374,17 +375,45 @@ rl.on("line", async (line) => {
             toolCallId: "tc-exec-1",
             kind: "execute",
             title: "Run shell",
+            status: "in_progress",
+          },
+        },
+      });
+      writeMsg({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tc-exec-1",
+            status: "completed",
+          },
+        },
+      });
+    }
+
+    if (promptText.includes("[PERM_EXEC]")) {
+      writeMsg({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "tc-exec-1",
+            kind: "execute",
+            title: "Run shell",
             status: "pending",
           },
         },
       });
       const permRes = await sendInboundRequest("session/request_permission", {
         sessionId: sid,
-        toolCall: { toolCallId: "tc-exec-1" },
+        toolCall: { toolCallId: "tc-exec-1", kind: "execute", title: "Run shell" },
         options: [
-          { optionId: "opt-always", kind: "allow_always" },
-          { optionId: "opt-allow", kind: "allow_once" },
-          { optionId: "opt-reject", kind: "reject_once" },
+          { optionId: "allow", kind: "allow_once" },
+          { optionId: "deny", kind: "reject_once" },
         ],
       });
       writeMsg({
@@ -503,6 +532,33 @@ rl.on("line", async (line) => {
           },
         });
       }
+    }
+
+    const jsonChunks = promptText.includes("[JSON_OK]")
+      ? ['```json\n{"c":', '"red"}\n```']
+      : promptText.includes("[JSON_BAD]")
+        ? ['{"c": 1}']
+        : null;
+    if (jsonChunks) {
+      for (const text of jsonChunks) {
+        writeMsg({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: sid,
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+          },
+        });
+      }
+      writeMsg({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          stopReason: "end_turn",
+          usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+        },
+      });
+      return;
     }
 
     if (promptText.includes("[ENV_DUMP]")) {

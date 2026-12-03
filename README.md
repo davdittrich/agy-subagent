@@ -54,12 +54,16 @@ flowchart LR
    for `AGY_SUBAGENT_CANCEL_GRACE_MS`. If the child stalls while sibling turns
    are still running, `AcpRunner` retires that child so healthy siblings finish
    and new calls spawn a fresh process.
+4. **Reply shaping:** Before each `session/prompt`, `appendOutputContract`
+   adds the `digest` and `json_schema` contracts to the prompt. When
+   `json_schema` is set, `parseJsonReply` and Ajv check the reply, and a
+   failure returns `schema_mismatch`.
 
 ### Code References
 
 | Component | File | Key Symbols |
 | --- | --- | --- |
-| Pure routing & error rules | `src/routing.ts` | `validateRequest`, `resolveModel`, `resolveThoughtLevel`, `classifyError` |
+| Pure routing & error rules | `src/routing.ts` | `validateRequest`, `resolveModel`, `resolveThoughtLevel`, `appendOutputContract`, `parseJsonReply`, `classifyError` |
 | Deep ACP runner | `src/acp.ts` | `AcpRunner`, `ChildConn` |
 | MCP stdio adapter | `src/server.ts` | `McpServer`, `StdioServerTransport` |
 | Committed bundle | `dist/server.cjs` | Bundled CommonJS entry point |
@@ -67,20 +71,61 @@ flowchart LR
 
 ## Model Routing
 
-`agy_run` accepts a 3-way `task_type` (`search`, `review`, `code`, defaulting to
-`code` on turn 1), an optional `model` ID or alias, and an optional
+`agy_run` takes a `task_type` (`search`, `review`, or `code`, which is the
+default on turn 1), an optional `model` ID or alias, and an optional
 `thought_level` (`low`, `medium`, `high`, `xhigh`). Only live `^gemini-` models
 are allowed.
+
+By default every call runs on `gemini-4-hydrogen` at `medium`. Only `review`
+asks for more: it prefers `gemini-4-carbon` at `high`. Each row falls back to
+the next model when the live list lacks the first.
 
 | `task_type` | Model Fallback Ladder | Default `thought_level` |
 | --- | --- | --- |
 | `search` | `gemini-4-hydrogen` -> `gemini-4-neon` -> `gemini-4-carbon` | `medium` |
+| `code` | `gemini-4-hydrogen` -> `gemini-4-neon` -> `gemini-4-carbon` | `medium` |
 | `review` | `gemini-4-carbon` -> `gemini-4-neon` -> `gemini-4-hydrogen` | `high` |
-| `code` | `gemini-4-neon` -> `gemini-4-carbon` -> `gemini-4-hydrogen` | `high` |
+
+An explicit `model` or `thought_level` always wins. A follow-up call with a
+`session_id` keeps the model and level of its session.
 
 Model aliases: `hydrogen` (`gemini-4-hydrogen`), `neon` (`gemini-4-neon`),
 `carbon` (`gemini-4-carbon`), and `orchestrator` (`gemini-pro-orchestrator-neon`
 with fallback `gemini-pro-orchestrator`).
+
+A wrong `model` id returns `model_not_found`, and its message lists the live
+Gemini ids.
+
+## Sessions
+
+Omit `session_id` and agy starts a fresh session with no earlier context. Pass
+the `session_id` from an earlier result and the call continues that session:
+history and warm prompt caches carry over, and the history grows every turn.
+The server keeps sessions in memory until the MCP server exits. To start clean,
+omit `session_id`.
+
+## Output Control
+
+- `digest` (boolean): asks for findings with `file:line` references and no file
+  echoes.
+- `json_schema` (object): the server checks the reply against this JSON schema
+  and returns the parsed value in `structured_output`. The reply must be bare
+  JSON or one fenced `json` block; prose around it fails. A failing reply
+  returns the error `schema_mismatch`, and the session stays usable for a
+  follow-up. `agy acp` cannot enforce a schema, so the server checks after
+  the reply arrives.
+
+## Slash Commands
+
+The plugin ships four commands. Claude Code shows them with the plugin prefix,
+for example `/agy-subagent:agy`.
+
+| Command | Action |
+| --- | --- |
+| `/agy-subagent:agy <task>` | Run `agy_run` with `digest`. |
+| `/agy-subagent:agy-search <question>` | Run a `search` lookup and keep every source URL. |
+| `/agy-subagent:agy-review <target>` | Run a `review` with `digest` and `deny_exec`. |
+| `/agy-subagent:agy-models` | List live `gemini-` ids from `agy models`. |
 
 ## Capabilities & Permissions
 
@@ -98,6 +143,13 @@ To reject `execute` permissions (`reject_once`, failing closed to `cancelled`):
   `deny_exec: true`).
 - Pass `deny_exec: true` per call to deny `execute` on any `task_type`, or
   `deny_exec: false` to override the environment variable.
+
+`deny_exec` only works when agy asks for permission, that is, when agy's
+`toolPermission` setting is `request-review` or `strict`. With
+`always-proceed`, agy skips every permission request and runs commands
+unchecked. The result then carries a `warnings` entry starting with
+"deny_exec was not enforced". For hard enforcement, wrap the child with a
+read-only sandbox via `AGY_SUBAGENT_ACP_CMD`. `deny_exec` does not cover edits.
 
 ## Configuration
 

@@ -7,16 +7,26 @@ description: Route independent Gemini code reviews, large-context reads, or web-
 
 Use `agy_run` for Gemini 4 or Orchestrator subagents via `agy acp --sandbox`:
 
-- `task_type: "review"` — second-opinion code reviews (`gemini-4-carbon`).
-- `task_type: "code"` — implementation or large-context edits (`gemini-4-neon`).
-- `task_type: "search"` — web-grounded lookups (`gemini-4-hydrogen`).
+- `task_type: "review"` — second-opinion code reviews (`gemini-4-carbon`, high).
+- `task_type: "code"` — implementation or large-context edits
+  (`gemini-4-hydrogen`, medium).
+- `task_type: "search"` — web-grounded lookups (`gemini-4-hydrogen`, medium).
 
 Prefer native `Read`, `Grep`, or `WebSearch` for small local lookups.
 
 ## Multi-Turn & Capabilities
 
-- Pass `session_id` on follow-up `agy_run` calls to reuse warm prompt caches.
+- Omit `session_id` for an independent task: agy starts with a fresh context.
+  Pass it only to continue the same task: history and warm prompt caches carry
+  over, and the history grows every turn.
 - `agy_run` can edit workspace files, run sandboxed shell commands, and call
   external MCP tools.
 - Pass `deny_exec: true` (or set `AGY_SUBAGENT_DENY_READONLY_EXEC=1`) to reject
-  `execute` permissions.
+  `execute` permissions. This holds only when agy asks (`toolPermission` is
+  `request-review` or `strict`). With `always-proceed`, agy never asks and the
+  result carries a "deny_exec was not enforced" warning. `deny_exec` does not
+  cover edits.
+- Pass `digest: true` for findings with `file:line` and no file echoes.
+- Pass `json_schema` to get a validated `structured_output`; a mismatch returns
+  `schema_mismatch` and keeps the session.
+- A wrong `model` id returns `model_not_found` with the live ids.

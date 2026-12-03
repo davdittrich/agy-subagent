@@ -17,7 +17,7 @@ server.registerTool(
     description:
       "Run a Gemini 4 or Orchestrator subagent via agy acp --sandbox. " +
       "Capabilities: can read/edit workspace files, run sandboxed shell commands, and call external MCP tools " +
-      "(set deny_exec: true or AGY_SUBAGENT_DENY_READONLY_EXEC=1 to reject execute permissions). " +
+      "(set deny_exec: true or AGY_SUBAGENT_DENY_READONLY_EXEC=1 to reject execute permissions; holds only when agy asks, i.e. toolPermission request-review or strict, else the result warns; edits are not covered). " +
       "Reuse session_id for warm multi-turn follow-ups.",
     inputSchema: {
       prompt: z
@@ -26,7 +26,9 @@ server.registerTool(
       session_id: z
         .string()
         .optional()
-        .describe("Existing session_id to resume a warm or crashed session."),
+        .describe(
+          "Omit for a fresh session with no prior context. Pass the id from an earlier result to continue it; its history grows each turn.",
+        ),
       task_type: z
         .string()
         .optional()
@@ -37,7 +39,7 @@ server.registerTool(
         .string()
         .optional()
         .describe(
-          "Live Gemini model ID (^gemini-) or alias: hydrogen | neon | carbon | orchestrator.",
+          "Live Gemini model ID (^gemini-) or alias: hydrogen | neon | carbon | orchestrator. Unknown id returns model_not_found listing live ids.",
         ),
       thought_level: z
         .string()
@@ -58,6 +60,16 @@ server.registerTool(
         .optional()
         .describe(
           "Reject execute permission callbacks (true denies on any task_type; false overrides AGY_SUBAGENT_DENY_READONLY_EXEC=1).",
+        ),
+      digest: z
+        .boolean()
+        .optional()
+        .describe("Append a digest contract: findings with file:line, no file echoes."),
+      json_schema: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe(
+          "JSON Schema the reply must match; parsed value in structured_output, else error schema_mismatch.",
         ),
       timeout_ms: z
         .number()

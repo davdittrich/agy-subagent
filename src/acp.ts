@@ -15,6 +15,8 @@ import {
   resolveThoughtLevel,
   shouldDenyExec,
   validateRequest,
+  appendOutputContract,
+  parseJsonReply,
   type AgyRunError,
   type AgyRunSuccess,
   type ErrorCode,
@@ -89,6 +91,7 @@ interface ActiveTurnState {
   responseChunks: string[];
   responseBytes: number;
   toolCallsMap: Map<string, ToolCallSummary>;
+  askedToolCallIds: Set<string>;
   toolErrorsMap: Map<string, { tool: string; error: string }>;
   toolNames: Map<string, string>;
   toolCallsCount: number;
@@ -478,6 +481,7 @@ class ChildConn {
     const toolCall = p.toolCall as Record<string, unknown> | undefined;
     const toolCallId =
       typeof toolCall?.toolCallId === "string" ? toolCall.toolCallId : "";
+    if (toolCallId) turn.askedToolCallIds.add(toolCallId);
     const trackedKind = toolCallId
       ? turn.toolCallsMap.get(toolCallId)?.kind
       : undefined;
@@ -1290,6 +1294,7 @@ export class AcpRunner {
         responseChunks: [],
         responseBytes: 0,
         toolCallsMap: new Map(),
+        askedToolCallIds: new Set(),
         toolErrorsMap: new Map(),
         toolNames: new Map(),
         toolCallsCount: 0,
@@ -1313,7 +1318,12 @@ export class AcpRunner {
       currentPhase = "prompt";
       activePromptPromise = conn.request("session/prompt", {
         sessionId,
-        prompt: [{ type: "text", text: turnPrompt }],
+        prompt: [
+          {
+            type: "text",
+            text: appendOutputContract(turnPrompt, req.digest, req.jsonSchema),
+          },
+        ],
       });
 
       const promptRes = await raceWithAbort(activePromptPromise);
@@ -1348,6 +1358,34 @@ export class AcpRunner {
         data.tool_errors = toolErrors;
         const warnings = warningsFor(toolErrors);
         if (warnings.length > 0) data.warnings = warnings;
+      }
+      const asked = turnState.askedToolCallIds;
+      if (
+        turnState.denyExec &&
+        Array.from(turnState.toolCallsMap).some(
+          ([id, t]) =>
+            t.kind === "execute" && t.status === "completed" && !asked.has(id),
+        )
+      ) {
+        data.warnings = [
+          ...(data.warnings ?? []),
+          "deny_exec was not enforced: agy ran a command without asking. agy skips permission requests when toolPermission is always-proceed; set request-review or strict in agy's settings.json, or wrap the child with a read-only sandbox via AGY_SUBAGENT_ACP_CMD.",
+        ];
+      }
+
+      if (req.jsonValidator) {
+        const parsed = parseJsonReply(data.response);
+        const check = req.jsonValidator(parsed);
+        if (parsed === undefined || !check.valid) {
+          return this.makeError(
+            "schema_mismatch",
+            `${parsed === undefined ? "reply is not JSON" : check.errorMessage}; reply starts: ${data.response.slice(0, 200)}`,
+            sessionId,
+            usage,
+            startTime,
+          );
+        }
+        data.structured_output = parsed;
       }
 
       this.logEvent("turn_end", {

@@ -36669,8 +36669,25 @@ var ERROR_HINTS = {
   session_busy: "Wait for the active turn or omit session_id.",
   quota_exhausted: "Wait for quota reset or lower thought_level.",
   timeout: "Increase timeout_ms or narrow the prompt scope.",
-  protocol_error: "Check AGY_SUBAGENT_LOG_FILE and agy --version."
+  protocol_error: "Check AGY_SUBAGENT_LOG_FILE and agy --version.",
+  schema_mismatch: "Follow up with session_id asking for JSON only."
 };
+var DIGEST_CONTRACT = "\n\n---\nOUTPUT CONTRACT (digest): Return ONLY a compressed digest \u2014 key findings, decisions, and file:line references. Do NOT echo file contents or restate the input. Omit preamble and narration.\n";
+function appendOutputContract(prompt, digest, jsonSchema) {
+  let out = digest ? prompt + DIGEST_CONTRACT : prompt;
+  if (jsonSchema) {
+    out += "\n\n---\nOUTPUT CONTRACT (json): Return ONLY one JSON value that validates against this JSON Schema. No prose, no code fence.\n" + JSON.stringify(jsonSchema);
+  }
+  return out;
+}
+function parseJsonReply(text) {
+  const t = text.trim().replace(/^```json\s*\n?([\s\S]*?)\n?```$/, "$1");
+  try {
+    return JSON.parse(t);
+  } catch {
+    return void 0;
+  }
+}
 var VALID_TASK_TYPES = /* @__PURE__ */ new Set(["search", "review", "code"]);
 var VALID_THOUGHT_LEVELS = /* @__PURE__ */ new Set(["low", "medium", "high", "xhigh"]);
 var MAX_TIMEOUT_MS = 2147483647;
@@ -36690,8 +36707,8 @@ var TASK_TYPE_LADDERS = {
     defaultThoughtLevel: "high"
   },
   code: {
-    models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
-    defaultThoughtLevel: "high"
+    models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
+    defaultThoughtLevel: "medium"
   }
 };
 var RE_UNAUTHENTICATED = /\bUNAUTHENTICATED\b|\bnot authenticated\b|\blogin required\b/i;
@@ -36761,6 +36778,24 @@ function validateRequest(raw) {
   if (obj.deny_exec !== void 0 && typeof obj.deny_exec !== "boolean") {
     return invalidError("deny_exec must be a boolean when set.");
   }
+  if (obj.digest !== void 0 && typeof obj.digest !== "boolean") {
+    return invalidError("digest must be a boolean when set.");
+  }
+  let jsonSchema;
+  let jsonValidator;
+  if (obj.json_schema !== void 0) {
+    if (typeof obj.json_schema !== "object" || obj.json_schema === null || Array.isArray(obj.json_schema)) {
+      return invalidError("json_schema must be an object when set.");
+    }
+    jsonSchema = obj.json_schema;
+    try {
+      jsonValidator = new AjvJsonSchemaValidator().getValidator(jsonSchema);
+    } catch (e) {
+      return invalidError(
+        `json_schema is not a valid JSON Schema: ${e.message}`
+      );
+    }
+  }
   let timeoutMs;
   if (obj.timeout_ms !== void 0) {
     if (typeof obj.timeout_ms !== "number" || !Number.isInteger(obj.timeout_ms) || obj.timeout_ms < 1 || obj.timeout_ms > MAX_TIMEOUT_MS) {
@@ -36783,7 +36818,10 @@ function validateRequest(raw) {
       cwdNormalized: cwdExplicit ?? import_node_path.default.resolve(process.cwd()),
       verbose: obj.verbose ?? false,
       denyExec: obj.deny_exec,
-      timeoutMs
+      timeoutMs,
+      digest: obj.digest ?? false,
+      jsonSchema,
+      jsonValidator
     }
   };
 }
@@ -36903,6 +36941,11 @@ function resolveModel(opts) {
     };
   }
   const liveSet = new Set(geminiModels);
+  const notFound = (message) => ({
+    ok: false,
+    error_code: "model_not_found",
+    message: `${message} Live Gemini models: ${geminiModels.join(", ")}.`
+  });
   if (opts.requestedModel !== void 0) {
     const aliasCandidates = ALIAS_MAP[opts.requestedModel];
     if (aliasCandidates) {
@@ -36911,25 +36954,19 @@ function resolveModel(opts) {
           return { ok: true, model: candidate };
         }
       }
-      return {
-        ok: false,
-        error_code: "model_not_found",
-        message: `Model alias "${opts.requestedModel}" has no available live Gemini model.`
-      };
+      return notFound(
+        `Model alias "${opts.requestedModel}" has no available live Gemini model.`
+      );
     }
     if (!isGeminiModel(opts.requestedModel)) {
-      return {
-        ok: false,
-        error_code: "model_not_found",
-        message: `Model "${opts.requestedModel}" is not allowed; only ^gemini- models are supported.`
-      };
+      return notFound(
+        `Model "${opts.requestedModel}" is not allowed; only ^gemini- models are supported.`
+      );
     }
     if (!liveSet.has(opts.requestedModel)) {
-      return {
-        ok: false,
-        error_code: "model_not_found",
-        message: `Model "${opts.requestedModel}" was not found in live Gemini models.`
-      };
+      return notFound(
+        `Model "${opts.requestedModel}" was not found in live Gemini models.`
+      );
     }
     return { ok: true, model: opts.requestedModel };
   }
@@ -37381,6 +37418,7 @@ var ChildConn = class {
     }
     const toolCall = p.toolCall;
     const toolCallId = typeof toolCall?.toolCallId === "string" ? toolCall.toolCallId : "";
+    if (toolCallId) turn.askedToolCallIds.add(toolCallId);
     const trackedKind = toolCallId ? turn.toolCallsMap.get(toolCallId)?.kind : void 0;
     const kind = typeof toolCall?.kind === "string" ? toolCall.kind : trackedKind;
     const options = Array.isArray(p.options) ? p.options : [];
@@ -38037,6 +38075,7 @@ var AcpRunner = class {
         responseChunks: [],
         responseBytes: 0,
         toolCallsMap: /* @__PURE__ */ new Map(),
+        askedToolCallIds: /* @__PURE__ */ new Set(),
         toolErrorsMap: /* @__PURE__ */ new Map(),
         toolNames: /* @__PURE__ */ new Map(),
         toolCallsCount: 0,
@@ -38058,7 +38097,12 @@ var AcpRunner = class {
       currentPhase = "prompt";
       activePromptPromise = conn.request("session/prompt", {
         sessionId,
-        prompt: [{ type: "text", text: turnPrompt }]
+        prompt: [
+          {
+            type: "text",
+            text: appendOutputContract(turnPrompt, req.digest, req.jsonSchema)
+          }
+        ]
       });
       const promptRes = await raceWithAbort(activePromptPromise);
       promptInFlight = false;
@@ -38083,6 +38127,29 @@ var AcpRunner = class {
         data.tool_errors = toolErrors;
         const warnings = warningsFor(toolErrors);
         if (warnings.length > 0) data.warnings = warnings;
+      }
+      const asked = turnState.askedToolCallIds;
+      if (turnState.denyExec && Array.from(turnState.toolCallsMap).some(
+        ([id, t]) => t.kind === "execute" && t.status === "completed" && !asked.has(id)
+      )) {
+        data.warnings = [
+          ...data.warnings ?? [],
+          "deny_exec was not enforced: agy ran a command without asking. agy skips permission requests when toolPermission is always-proceed; set request-review or strict in agy's settings.json, or wrap the child with a read-only sandbox via AGY_SUBAGENT_ACP_CMD."
+        ];
+      }
+      if (req.jsonValidator) {
+        const parsed = parseJsonReply(data.response);
+        const check2 = req.jsonValidator(parsed);
+        if (parsed === void 0 || !check2.valid) {
+          return this.makeError(
+            "schema_mismatch",
+            `${parsed === void 0 ? "reply is not JSON" : check2.errorMessage}; reply starts: ${data.response.slice(0, 200)}`,
+            sessionId,
+            usage,
+            startTime
+          );
+        }
+        data.structured_output = parsed;
       }
       this.logEvent("turn_end", {
         session_id: sessionId,
@@ -38253,15 +38320,17 @@ server.registerTool(
   "agy_run",
   {
     title: "Run Antigravity Gemini Subagent",
-    description: "Run a Gemini 4 or Orchestrator subagent via agy acp --sandbox. Capabilities: can read/edit workspace files, run sandboxed shell commands, and call external MCP tools (set deny_exec: true or AGY_SUBAGENT_DENY_READONLY_EXEC=1 to reject execute permissions). Reuse session_id for warm multi-turn follow-ups.",
+    description: "Run a Gemini 4 or Orchestrator subagent via agy acp --sandbox. Capabilities: can read/edit workspace files, run sandboxed shell commands, and call external MCP tools (set deny_exec: true or AGY_SUBAGENT_DENY_READONLY_EXEC=1 to reject execute permissions; holds only when agy asks, i.e. toolPermission request-review or strict, else the result warns; edits are not covered). Reuse session_id for warm multi-turn follow-ups.",
     inputSchema: {
       prompt: external_exports.string().describe("Task instruction for the Gemini subagent (non-empty)."),
-      session_id: external_exports.string().optional().describe("Existing session_id to resume a warm or crashed session."),
+      session_id: external_exports.string().optional().describe(
+        "Omit for a fresh session with no prior context. Pass the id from an earlier result to continue it; its history grows each turn."
+      ),
       task_type: external_exports.string().optional().describe(
         "Routing intent: search | review | code (default: code on Turn 1)."
       ),
       model: external_exports.string().optional().describe(
-        "Live Gemini model ID (^gemini-) or alias: hydrogen | neon | carbon | orchestrator."
+        "Live Gemini model ID (^gemini-) or alias: hydrogen | neon | carbon | orchestrator. Unknown id returns model_not_found listing live ids."
       ),
       thought_level: external_exports.string().optional().describe(
         "Thinking budget override: low | medium | high | xhigh."
@@ -38270,6 +38339,10 @@ server.registerTool(
       verbose: external_exports.boolean().optional().describe("Include tool_calls summary array in output (default: false)."),
       deny_exec: external_exports.boolean().optional().describe(
         "Reject execute permission callbacks (true denies on any task_type; false overrides AGY_SUBAGENT_DENY_READONLY_EXEC=1)."
+      ),
+      digest: external_exports.boolean().optional().describe("Append a digest contract: findings with file:line, no file echoes."),
+      json_schema: external_exports.record(external_exports.string(), external_exports.unknown()).optional().describe(
+        "JSON Schema the reply must match; parsed value in structured_output, else error schema_mismatch."
       ),
       timeout_ms: external_exports.number().optional().describe("Optional turn timeout in milliseconds (integer 1..2147483647).")
     }

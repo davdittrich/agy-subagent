@@ -78,7 +78,6 @@ schema small while preserving warm multi-turn sessions and exact token usage.
 * Idle-timeout child eviction timers (child lifetime is tied to `stdin` EOF).
 * Default hard token, turn, or wall-clock budgets unless the caller supplies
   `timeout_ms`.
-* Arbitrary caller-supplied `--json-schema` response constraints.
 * Benchmarking or proving superiority over `delegate-agy`.
 
 ## Open Questions
@@ -227,6 +226,16 @@ SDK `-32602` errors:
   `AGY_SUBAGENT_DENY_READONLY_EXEC=1`. When `deny_exec` is omitted, `execute`
   is denied iff `AGY_SUBAGENT_DENY_READONLY_EXEC=1` and the effective
   `task_type` is not `"code"` (including `null` from cold uncached resume).
+  Denial works only when agy sends `session/request_permission` (agy
+  `toolPermission` `request-review` or `strict`). With `always-proceed` agy
+  sends none; the result then carries a "deny_exec was not enforced" warning.
+  Edits are not covered by `deny_exec`.
+* `digest` (boolean, optional): Append a prompt contract that asks for key
+  findings with `file:line` references and no file echoes.
+* `json_schema` (object, optional): Append a prompt contract for a JSON reply
+  that matches the schema. The server validates the reply with Ajv and returns
+  the parsed value as `structured_output`. A reply that fails validation
+  returns `schema_mismatch`, and the session stays cached for a follow-up.
 * `timeout_ms` (number, optional): Must be an integer `1 <= timeout_ms <=
   2_147_483_647` (else `invalid_request`).
 
@@ -255,7 +264,8 @@ the active model has no `thought_level` config option. `usage` passes
 
 `tool_errors` (`tool`, `error`, `count`) is present only when a tool call
 failed, whatever `verbose` says; `warnings` is present only when a failure
-text matches a known cause. agy reports a sandbox failure as a completed call,
+text matches a known cause, or when `deny_exec` was set and agy ran a command
+without asking. agy reports a sandbox failure as a completed call,
 so a failure is detected by a `Command failed to run:` (or hook denial) line at
 the start of `rawOutput.output`, after agy's `Created At:` lines, or by status
 `failed`. The same words inside a command's own output are no failure.
@@ -294,7 +304,8 @@ validation pass (before `session/prompt`), so later `timeout` or
   from `session/new` and `session/load` responses
   (`configOptions[id="model"].options[].value` and
   `models.availableModels[].modelId`). A newly spawned child starts with an
-  empty cache and re-discovers live models cleanly.
+  empty cache and re-discovers live models cleanly. The `model_not_found`
+  message lists the live Gemini IDs from this cache.
 * **Allowlist & dynamic `thought_level`:** Only `^gemini-` IDs are permitted
   (`claude-*` fails with `model_not_found`; zero available Gemini models also
   returns `model_not_found`). Live `configOptions` (`id === "thought_level"`)
@@ -326,8 +337,8 @@ validation pass (before `session/prompt`), so later `timeout` or
     default `thought_level: "medium"`.
   * `review`: `gemini-4-carbon` -> `gemini-4-neon` -> `gemini-4-hydrogen`,
     default `thought_level: "high"`.
-  * `code`: `gemini-4-neon` -> `gemini-4-carbon` -> `gemini-4-hydrogen`,
-    default `thought_level: "high"`.
+  * `code`: `gemini-4-hydrogen` -> `gemini-4-neon` -> `gemini-4-carbon`,
+    default `thought_level: "medium"`.
   * If all ladder IDs miss non-empty `^gemini-` `liveModels`, fall back to
     `currentModel` (if `^gemini-`) or the first live `^gemini-` model.
 * **Follow-up precedence (`session_id` provided):**
@@ -464,7 +475,8 @@ falling back to `protocol_error`):
 | Bad input, mismatched cached `cwd`, bad `thought_level`, session setup RPC `-32602`, `session/load` `-32002` or not-found | `invalid_request` | `null` | Fix the named parameter or omit `session_id`. |
 | Spawn `ENOENT` | `agy_missing` | `null` | Install `agy` and ensure it is on `PATH`. |
 | ACP error or anchored unauthenticated `stderr` match | `agy_unauthenticated` | `null` | Run `agy` interactively to complete Google OAuth. |
-| Disallowed (`claude-*`), unknown model, or zero live Gemini models | `model_not_found` | `null` | Pass `hydrogen`, `neon`, `carbon`, `orchestrator`, or a live Gemini ID. |
+| Disallowed (`claude-*`), unknown model, or zero live Gemini models | `model_not_found` | `null` | Pass `hydrogen`, `neon`, `carbon`, `orchestrator`, or a live Gemini ID; the message lists the live IDs. |
+| `json_schema` set and the reply is not valid JSON or fails validation | `schema_mismatch` | present | Follow up with session_id asking for JSON only. |
 | Overlapping `agy_run` on active `session_id` | `session_busy` | `null` | Wait for the active turn or omit `session_id`. |
 | ACP error or anchored rate-limit/quota `stderr` match | `quota_exhausted` | `null` | Wait for quota reset or lower `thought_level`. |
 | `timeout_ms` elapsed | `timeout` | partial/`null` | Increase `timeout_ms` or narrow the prompt scope. |
@@ -582,10 +594,13 @@ includes the bounded `stderr` tail when available.
 ### Alternative G: `--gemini-dir` Hooks, `--json-schema`, and Extra Inputs
 
 * **Pros:** Hard workspace write blocking, schema-constrained text, extra flags.
-* **Cons:** Couples to `~/.gemini/` layout; `additional_dirs` and `digest`
-  added schema weight without distinct value.
+* **Cons:** Couples to `~/.gemini/` layout; `additional_dirs` added schema
+  weight without distinct value. `--json-schema` is a print-mode flag, and
+  `agy acp` exposes no schema mechanism.
 * **Reason for Rejection:** Lean path with opt-in `deny_exec`, static concise
-  hint, and 3-way `task_type`.
+  hint, and 3-way `task_type`. `digest` and `json_schema` were later adopted
+  as a prompt contract plus server-side Ajv validation, because `agy acp`
+  offers no other way to enforce them.
 
 ## Risks & Mitigations
 

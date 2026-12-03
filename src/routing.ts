@@ -1,4 +1,5 @@
 import path from "node:path";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 
 export type TaskType = "search" | "review" | "code";
 export type ThoughtLevel = "low" | "medium" | "high" | "xhigh";
@@ -11,7 +12,8 @@ export type ErrorCode =
   | "session_busy"
   | "quota_exhausted"
   | "timeout"
-  | "protocol_error";
+  | "protocol_error"
+  | "schema_mismatch";
 
 export interface ValidatedRequest {
   prompt: string;
@@ -25,6 +27,9 @@ export interface ValidatedRequest {
   verbose: boolean;
   denyExec?: boolean;
   timeoutMs?: number;
+  digest: boolean;
+  jsonSchema?: Record<string, unknown>;
+  jsonValidator?: (input: unknown) => { valid: boolean; errorMessage?: string; data?: unknown };
 }
 
 export interface ToolCallSummary {
@@ -48,6 +53,7 @@ export interface AgyRunSuccess {
   tool_calls?: ToolCallSummary[];
   tool_errors?: ToolError[];
   warnings?: string[];
+  structured_output?: unknown;
   usage: Record<string, unknown> | null;
   duration_ms: number;
   stop_reason: string;
@@ -72,7 +78,34 @@ export const ERROR_HINTS: Record<ErrorCode, string> = {
   quota_exhausted: "Wait for quota reset or lower thought_level.",
   timeout: "Increase timeout_ms or narrow the prompt scope.",
   protocol_error: "Check AGY_SUBAGENT_LOG_FILE and agy --version.",
+  schema_mismatch: "Follow up with session_id asking for JSON only.",
 };
+
+const DIGEST_CONTRACT =
+  "\n\n---\nOUTPUT CONTRACT (digest): Return ONLY a compressed digest — key findings, decisions, and file:line references. Do NOT echo file contents or restate the input. Omit preamble and narration.\n";
+
+export function appendOutputContract(
+  prompt: string,
+  digest: boolean,
+  jsonSchema?: Record<string, unknown>,
+): string {
+  let out = digest ? prompt + DIGEST_CONTRACT : prompt;
+  if (jsonSchema) {
+    out +=
+      "\n\n---\nOUTPUT CONTRACT (json): Return ONLY one JSON value that validates against this JSON Schema. No prose, no code fence.\n" +
+      JSON.stringify(jsonSchema);
+  }
+  return out;
+}
+
+export function parseJsonReply(text: string): unknown | undefined {
+  const t = text.trim().replace(/^```json\s*\n?([\s\S]*?)\n?```$/, "$1");
+  try {
+    return JSON.parse(t);
+  } catch {
+    return undefined;
+  }
+}
 
 const VALID_TASK_TYPES = new Set<string>(["search", "review", "code"]);
 const VALID_THOUGHT_LEVELS = new Set<string>(["low", "medium", "high", "xhigh"]);
@@ -98,8 +131,8 @@ const TASK_TYPE_LADDERS: Record<
     defaultThoughtLevel: "high",
   },
   code: {
-    models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
-    defaultThoughtLevel: "high",
+    models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
+    defaultThoughtLevel: "medium",
   },
 };
 
@@ -196,6 +229,29 @@ export function validateRequest(
   if (obj.deny_exec !== undefined && typeof obj.deny_exec !== "boolean") {
     return invalidError("deny_exec must be a boolean when set.");
   }
+  if (obj.digest !== undefined && typeof obj.digest !== "boolean") {
+    return invalidError("digest must be a boolean when set.");
+  }
+
+  let jsonSchema: Record<string, unknown> | undefined;
+  let jsonValidator: ValidatedRequest["jsonValidator"];
+  if (obj.json_schema !== undefined) {
+    if (
+      typeof obj.json_schema !== "object" ||
+      obj.json_schema === null ||
+      Array.isArray(obj.json_schema)
+    ) {
+      return invalidError("json_schema must be an object when set.");
+    }
+    jsonSchema = obj.json_schema as Record<string, unknown>;
+    try {
+      jsonValidator = new AjvJsonSchemaValidator().getValidator(jsonSchema);
+    } catch (e) {
+      return invalidError(
+        `json_schema is not a valid JSON Schema: ${(e as Error).message}`,
+      );
+    }
+  }
 
   let timeoutMs: number | undefined;
   if (obj.timeout_ms !== undefined) {
@@ -226,6 +282,9 @@ export function validateRequest(
       verbose: obj.verbose ?? false,
       denyExec: obj.deny_exec,
       timeoutMs,
+      digest: obj.digest ?? false,
+      jsonSchema,
+      jsonValidator,
     },
   };
 }
@@ -391,6 +450,11 @@ export function resolveModel(opts: {
   }
 
   const liveSet = new Set(geminiModels);
+  const notFound = (message: string) => ({
+    ok: false as const,
+    error_code: "model_not_found" as const,
+    message: `${message} Live Gemini models: ${geminiModels.join(", ")}.`,
+  });
 
   if (opts.requestedModel !== undefined) {
     const aliasCandidates = ALIAS_MAP[opts.requestedModel];
@@ -400,27 +464,21 @@ export function resolveModel(opts: {
           return { ok: true, model: candidate };
         }
       }
-      return {
-        ok: false,
-        error_code: "model_not_found",
-        message: `Model alias "${opts.requestedModel}" has no available live Gemini model.`,
-      };
+      return notFound(
+        `Model alias "${opts.requestedModel}" has no available live Gemini model.`,
+      );
     }
 
     if (!isGeminiModel(opts.requestedModel)) {
-      return {
-        ok: false,
-        error_code: "model_not_found",
-        message: `Model "${opts.requestedModel}" is not allowed; only ^gemini- models are supported.`,
-      };
+      return notFound(
+        `Model "${opts.requestedModel}" is not allowed; only ^gemini- models are supported.`,
+      );
     }
 
     if (!liveSet.has(opts.requestedModel)) {
-      return {
-        ok: false,
-        error_code: "model_not_found",
-        message: `Model "${opts.requestedModel}" was not found in live Gemini models.`,
-      };
+      return notFound(
+        `Model "${opts.requestedModel}" was not found in live Gemini models.`,
+      );
     }
 
     return { ok: true, model: opts.requestedModel };
