@@ -19,7 +19,7 @@ jobs:
       - run: git diff --exit-code dist/server.cjs
       - uses: rvben/rumdl@v0
         with:
-          path: README.md skills/agy-subagent/SKILL.md
+          path: .
       - name: Validate Claude plugin
         run: |
           if command -v claude >/dev/null 2>&1; then

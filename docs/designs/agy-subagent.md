@@ -18,7 +18,11 @@ Installing the plugin wires the inline `mcpServers` entry of `plugin.json` via
 `node "${CLAUDE_PLUGIN_ROOT}/dist/server.cjs"`. Because `esbuild` bundles the
 server into one self-contained CommonJS file committed to the repository, users
 need no `npm install`, no binary downloads, and no compiler. The plugin exposes
-one MCP tool (`agy_run`) and ships a `<35`-line routing-only `SKILL.md`.
+one MCP tool (`agy_run`), four slash commands, and a `<35`-line routing-only
+`SKILL.md`. The commands are `commands/agy.md`, `commands/agy-models.md`,
+`commands/agy-review.md`, and `commands/agy-search.md`. Each strips its flags
+(`--digest`, `--model`, `--effort`) and calls `agy_run` (`agy-models` runs
+`agy models` instead).
 
 ## The Problem
 
@@ -43,8 +47,8 @@ schema small while preserving warm multi-turn sessions and exact token usage.
 ## Goals
 
 * **Low Claude token cost:** Expose one MCP tool (`agy_run`, ~200 schema
-  tokens/turn) and a `<35`-line routing-only `SKILL.md` with no wrapper
-  subagents.
+  tokens/turn), four thin slash commands, and a `<35`-line routing-only
+  `SKILL.md` with no wrapper subagents.
 * **Zero-friction offline install:** Ship one bundled `dist/server.cjs` inside
   the plugin with `.claude-plugin/marketplace.json` so `claude plugin install`
   works immediately offline on Linux, macOS, and Windows with Node.js >= 20.
@@ -159,7 +163,7 @@ None. All architectural decisions are captured in this document.
                                                            v
 +-------------+   ACP NDJSON (stdio)     +-----------------------------------+
 | Adapter:    | <======================> | src/acp.ts (deep AcpRunner)       |
-| agy acp or  |   detached pgid / pipe   | + src/routing.ts (pure logic)     |
+| agy acp or  |   detached pgid / pipe   | + src/routing.ts (routing rules)  |
 | fake-acp    |                          +-----------------------------------+
 +-------------+
 ```
@@ -179,7 +183,9 @@ None. All architectural decisions are captured in this document.
   permission correlation, sibling-safe teardown, 4 MiB line and reply byte
   caps, 8 KiB stderr ring buffer, and optional `AGY_SUBAGENT_LOG_FILE` append
   sink.
-* **Pure `src/routing.ts` module:** Zero I/O and zero mutable state. Holds
+* **`src/routing.ts` routing rules:** No mutable state and no file or process
+  I/O. It reads `process.env` (the `readSetting` default) and `process.cwd()`
+  (`validateRequest`), so it is not pure. Holds
   `validateRequest`, `parseAcpCmd`, `^gemini-` allowlist, alias map, 3-way
   `task_type` fallback ladder, dynamic `thought_level` resolver, follow-up
   precedence, Turn-1 hints, and error classifier.
@@ -197,10 +203,10 @@ None. All architectural decisions are captured in this document.
   `userConfig` options (`acp_cmd`, `deny_readonly_exec`, `cancel_grace_ms`,
   `review_skill`, `log_file`) and maps each into the server's `env` as
   `AGY_SUBAGENT_CFG_<NAME>`. `readSetting` in `src/routing.ts` is the only
-  reader: a non-empty config value beats `AGY_SUBAGENT_<NAME>`. For
-  `deny_readonly_exec`, `on` becomes `1`, `off` becomes `0`, and `inherit`
-  falls through. Every option has a default, so an unset option still spawns
-  the server.
+  reader: a non-empty config value beats `AGY_SUBAGENT_<NAME>`. For every
+  option, an empty or `inherit` value falls through to `AGY_SUBAGENT_<NAME>`.
+  For `deny_readonly_exec`, `on` becomes `1` and `off` becomes `0`. Every
+  option has a default, so an unset option still spawns the server.
 * **Two-adapter seam (`AGY_SUBAGENT_ACP_CMD`):** Subprocess stdio is the
   single external **Seam**. **Adapter** 1 is `agy acp --sandbox`; **Adapter** 2
   is `tests/fake-acp.mjs`. All tests cross this real seam, giving **Leverage**
@@ -279,16 +285,28 @@ the active model has no `thought_level` config option. `usage` passes
 `tool_errors` (`tool`, `error`, `count`) is present only when a tool call
 failed, whatever `verbose` says; `warnings` is present only when a failure
 text matches a known cause, or when `deny_exec` was set and agy ran a command
-without asking. agy reports a sandbox failure as a completed call,
-so a failure is detected by a `Command failed to run:` (or hook denial) line at
-the start of `rawOutput.output`, after agy's `Created At:` lines, or by status
-`failed`. The same words inside a command's own output are no failure.
+without asking. The `deny_exec` warning fires for any unasked `execute` call
+whose status is `completed` or `failed` and whose `kind` is `execute` or
+missing. Known limits: an update without a `toolCallId` cannot count as asked,
+and a failed unasked `execute` warns even if the command did not run.
+
+agy reports a sandbox failure as a completed call, so a failure is detected by
+one of three triggers: a `Command failed to run:`, `Tool call denied by
+pre-tool hook:`, or `Encountered error in tool execution:` line at the start
+of `rawOutput.output`, after agy's `Created At:` lines, or status `failed`.
+The same words inside a command's own output are no failure.
+
+The `agy acp` child inherits the server's environment except keys that start
+with `CLAUDE_PLUGIN_`. agy expands `${CLAUDE_PLUGIN_ROOT}` in other plugins'
+hooks, so this plugin's value would break them.
 
 When no `AGY_SUBAGENT_ACP_CMD` is set, the default command runs under `bwrap`
 with a tmpfs over each top-level `autofs` mount, because agy's sandbox cannot
 bind them. The wrapper applies only when `agy` is on `PATH`, a one-time
-`bwrap` probe succeeds, and the mount does not hold the session `cwd` or
-`HOME`.
+`bwrap` probe succeeds, and the mount does not hold a known session `cwd` or
+`HOME`. The wrapper keeps every known session `cwd` visible. A new call whose
+`cwd` sits under a mount the running child hides gets a fresh child; the old
+child finishes its turns first.
 
 Error JSON envelope in `content[0].text` (`isError: true`):
 
@@ -401,10 +419,12 @@ All 6 outbound JSON-RPC methods verified on `agy 1.5.21`:
       "fs": {"readTextFile": false, "writeTextFile": false},
       "terminal": false
     },
-    "clientInfo": {"name": "agy-subagent", "version": "0.1.0"}
+    "clientInfo": {"name": "agy-subagent", "version": "<package.json version>"}
   }
   ```
 
+  The server and the ACP `clientInfo` take their version from `package.json`.
+  `.claude-plugin/plugin.json` must carry the same version; a test checks it.
   Reads `agentCapabilities._meta.antigravity.systemPrompt.append`.
 
 * `session/new`:
@@ -463,8 +483,10 @@ Inbound ACP handlers in `src/acp.ts`:
   * `"tool_call"` / `"tool_call_update"`: Upserts one per-turn `Map` keyed by
     `params.update.toolCallId`, merging partial fields (`kind`, `title`,
     `status`) so status-only updates keep prior `kind`/`title`. Stored entries
-    cap at 1,000; once at 1,000, `tool_calls_count` increments only on
-    `"tool_call"` updates without storing extra summaries.
+    cap at 1,000. `tool_calls_count` counts distinct tool calls: a new stored
+    id adds one, and an update without a `toolCallId` adds nothing. Once at
+    1,000, it increments only on `"tool_call"` updates without storing extra
+    summaries.
   * `"usage_update"`: Tracks latest `params.update.usage`.
 * `session/request_permission`: Correlates against active non-cancelling
   prompt turns by session ID (callbacks during `session/load` replay, unknown
@@ -490,7 +512,7 @@ falling back to `protocol_error`):
 | Spawn `ENOENT` | `agy_missing` | `null` | Install `agy` and ensure it is on `PATH`. |
 | ACP error or anchored unauthenticated `stderr` match | `agy_unauthenticated` | `null` | Run `agy` interactively to complete Google OAuth. |
 | Disallowed (`claude-*`), unknown model, or zero live Gemini models | `model_not_found` | `null` | Pass `hydrogen`, `neon`, `carbon`, `orchestrator`, or a live Gemini ID; the message lists the live IDs. |
-| `json_schema` set and the reply is not valid JSON or fails validation | `schema_mismatch` | present | Follow up with session_id asking for JSON only. |
+| `json_schema` set and the reply is not valid JSON or fails validation | `schema_mismatch` | present; the error also carries `tool_errors`, `warnings`, and `tool_calls` as a success does | Follow up with session_id asking for JSON only. |
 | Overlapping `agy_run` on active `session_id` | `session_busy` | `null` | Wait for the active turn or omit `session_id`. |
 | ACP error or anchored rate-limit/quota `stderr` match | `quota_exhausted` | `null` | Wait for quota reset or lower `thought_level`. |
 | `timeout_ms` elapsed | `timeout` | partial/`null` | Increase `timeout_ms` or narrow the prompt scope; `partial_response` holds the reply so far. |
@@ -527,10 +549,12 @@ includes the bounded `stderr` tail when available.
   turn's `signal` and `timeout_ms`; failing with `protocol_error` if an
   unkillable child never closes) so `session/load` never overlaps a dying
   child. It then calls `session/load` with `session?.cwd ??
-  path.resolve(input.cwd ?? process.cwd())`, classifies auth/quota/crash errors
+  path.resolve(input.cwd ?? process.cwd())`, classifies auth/quota errors
   before matching `-32002`/`-32602`/not-found to `invalid_request` (evicting
   any cached `SessionRecord` and returning `session_id: null`), drops replay
-  updates, and applies follow-up precedence.
+  updates, and applies follow-up precedence. Not-found matches the RPC error
+  only: `stderr` alone no longer yields it. A child crash during `session/load`
+  is a `protocol_error` and keeps the session.
 * **Sibling-safe teardown & `shutdown()`:** Spontaneous child `'exit'` (and
   spawn `'error'`) clears the active child reference and marks it `closing`,
   while error classification waits for `'close'` so buffered `stderr` drains
@@ -650,14 +674,15 @@ includes the bounded `stderr` tail when available.
   (falling back to `5000` on non-positive or `NaN` values). Opt-in
   `AGY_SUBAGENT_LOG_FILE` (ignoring whitespace-only values) appends JSONL
   records synchronously (ignoring write errors) with keys `ts` (ISO-8601 UTC),
-  `event` in `spawn`/`turn_start`/`turn_end`/`cancel`/`kill`/`shutdown`/`crash`,
+  `event` in `spawn`/`turn_start`/`turn_end`/`cancel`/`kill`/`shutdown`/`crash`
+  (every turn writes a `turn_end`, including a `schema_mismatch` turn),
   `session_id`, `pid`, `duration_ms`, and `error_code` (`null` for
   inapplicable keys; recording `"cancelled"`, `"timeout"`, or `"protocol_error"`
   on both `cancel` and `turn_end`).
 
 ## Detailed Implementation Plan
 
-### Phase 1: Project Scaffold & Pure Routing
+### Phase 1: Project Scaffold & Routing Rules
 
 * **Check:** `npm run typecheck && npx tsx --test tests/routing.test.ts`
 
@@ -686,7 +711,8 @@ includes the bounded `stderr` tail when available.
 
 #### 3. `src/routing.ts` (Create)
 
-* **Type / Scope:** Pure logic module (zero I/O, zero state).
+* **Type / Scope:** Routing-rules module (no state; reads `process.env` and
+  `process.cwd()`).
 * **Proposed Changes:** Define request/response/error types, `validateRequest`
   (`path.isAbsolute(cwd)`), `parseAcpCmd` (JSON string array or default
   `["agy", "acp", "--sandbox"]`), `^gemini-` filter, alias map, 3-way
@@ -783,8 +809,9 @@ includes the bounded `stderr` tail when available.
 * **Type / Scope:** Claude Code plugin and standalone GitHub marketplace
   manifests.
 * **Proposed Changes:** In `plugin.json`, set `name: "agy-subagent"`,
-  `version: "0.1.0"`, `description`, `author: {"name": "Dennis Alexis Valin
-  Dittrich"}`, `license: "MIT"`, `keywords`, and `skills:
+  `version` (the `package.json` version), `description`,
+  `author: {"name": "Dennis Alexis Valin Dittrich"}`, `license: "MIT"`,
+  `keywords`, and `skills:
   ["./skills/agy-subagent"]`. In `marketplace.json`, set `name:
   "agy-subagent"`, `owner: {"name": "Dennis Alexis Valin Dittrich"}`, and
   `plugins: [{"name": "agy-subagent", "source": "./"}]`.

@@ -29,14 +29,14 @@ installation needs no `npm install` or local build.
 
 ## Architecture
 
-Three TypeScript modules separate pure routing logic, subprocess lifecycle,
+Three TypeScript modules separate routing rules, subprocess lifecycle,
 and MCP stdio framing:
 
 ```mermaid
 flowchart LR
     CC[Claude Code] <-->|MCP stdio| S["src/server.ts (dist/server.cjs)"]
     S -->|run / shutdown| A["AcpRunner (src/acp.ts)"]
-    A <-->|pure rules| R["src/routing.ts"]
+    A <-->|routing rules| R["src/routing.ts"]
     A <-->|ACP NDJSON| AGY["agy acp --sandbox / tests/fake-acp.mjs"]
 ```
 
@@ -63,7 +63,7 @@ flowchart LR
 
 | Component | File | Key Symbols |
 | --- | --- | --- |
-| Pure routing & error rules | `src/routing.ts` | `validateRequest`, `resolveModel`, `resolveThoughtLevel`, `appendOutputContract`, `parseJsonReply`, `classifyError` |
+| Routing & error rules | `src/routing.ts` | `validateRequest`, `resolveModel`, `resolveThoughtLevel`, `appendOutputContract`, `parseJsonReply`, `classifyError` |
 | Deep ACP runner | `src/acp.ts` | `AcpRunner`, `ChildConn` |
 | MCP stdio adapter | `src/server.ts` | `McpServer`, `StdioServerTransport` |
 | Committed bundle | `dist/server.cjs` | Bundled CommonJS entry point |
@@ -280,8 +280,9 @@ says `sbox: mount /media: operation not permitted`. List such mounts with
   namespace that hides each top-level autofs mount with an empty tmpfs.
   `--sandbox` stays on. This needs `bwrap` (bubblewrap) that can create a
   namespace; the server probes it once and otherwise runs agy unwrapped. A
-  mount that holds the session `cwd` or `$HOME` stays visible, because hiding
-  it would remove them.
+  mount that holds a known session `cwd` or `$HOME` stays visible, because
+  hiding it would remove them. A new call whose `cwd` sits under a mount the
+  running child hides gets a fresh child.
 - A command you set in `acp_cmd` (or `AGY_SUBAGENT_ACP_CMD`) is never
   wrapped. To wrap it yourself, put
   `bwrap --bind / / --dev-bind /dev /dev --proc /proc
