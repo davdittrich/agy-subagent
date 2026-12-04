@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import {
   validateRequest,
   parseAcpCmd,
@@ -17,10 +18,16 @@ import {
   readSetting,
   resolveSkill,
   parseJsonReply,
+  checkJsonReply,
 } from "../src/routing.js";
 
-const DIGEST_CONTRACT =
-  "\n\n---\nOUTPUT CONTRACT (digest): Return ONLY a compressed digest — key findings, decisions, and file:line references. Do NOT echo file contents or restate the input. Omit preamble and narration.\n";
+describe("release version", () => {
+  it("keeps .claude-plugin/plugin.json in step with package.json", () => {
+    const read = (rel: string) =>
+      JSON.parse(readFileSync(new URL(rel, import.meta.url), "utf8")) as { version: string };
+    assert.equal(read("../.claude-plugin/plugin.json").version, read("../package.json").version);
+  });
+});
 
 describe("readSetting", () => {
   it("lets a non-empty plugin config value override the environment variable", () => {
@@ -80,16 +87,21 @@ describe("appendOutputContract", () => {
   });
 
   it("appends the digest contract once, last", () => {
-    assert.equal(appendOutputContract("p", true), "p" + DIGEST_CONTRACT);
+    const out = appendOutputContract("p", true);
+    assert.ok(out.startsWith("p\n\n---\nOUTPUT CONTRACT (digest)"));
+    assert.equal(out.split("OUTPUT CONTRACT (digest)").length - 1, 1);
+    assert.ok(!out.includes("OUTPUT CONTRACT (json)"));
   });
 
   it("appends the json contract after the digest contract", () => {
     const schema = { type: "object" };
-    const json =
-      "\n\n---\nOUTPUT CONTRACT (json): Return ONLY one JSON value that validates against this JSON Schema. No prose, no code fence.\n" +
-      JSON.stringify(schema);
-    assert.equal(appendOutputContract("p", false, schema), "p" + json);
-    assert.equal(appendOutputContract("p", true, schema), "p" + DIGEST_CONTRACT + json);
+    const json = appendOutputContract("p", false, schema);
+    assert.ok(json.startsWith("p\n\n---\nOUTPUT CONTRACT (json)"));
+    assert.ok(json.endsWith("\n" + JSON.stringify(schema)));
+    assert.ok(!json.includes("OUTPUT CONTRACT (digest)"));
+    const both = appendOutputContract("p", true, schema);
+    assert.ok(both.indexOf("OUTPUT CONTRACT (digest)") < both.indexOf("OUTPUT CONTRACT (json)"));
+    assert.ok(both.endsWith("\n" + JSON.stringify(schema)));
   });
 });
 
@@ -104,6 +116,33 @@ describe("parseJsonReply", () => {
     assert.equal(parseJsonReply("{broken"), undefined);
     assert.equal(parseJsonReply('Here: {"c":"red"} done'), undefined);
     assert.equal(parseJsonReply("see [1,2] ok"), undefined);
+  });
+});
+
+describe("checkJsonReply", () => {
+  const r = validateRequest({
+    prompt: "p",
+    json_schema: { type: "object", properties: { c: { type: "string" } }, required: ["c"] },
+  });
+  const validate = r.ok ? r.value.json!.validate : () => ({ valid: false });
+
+  it("returns the parsed value when the reply validates", () => {
+    assert.deepEqual(checkJsonReply('```json\n{"c":"red"}\n```', validate), {
+      ok: true,
+      value: { c: "red" },
+    });
+  });
+
+  it("explains a non-JSON reply and quotes its start", () => {
+    const c = checkJsonReply("x".repeat(300), validate);
+    assert.equal(c.ok, false);
+    if (!c.ok) assert.equal(c.message, `reply is not JSON; reply starts: ${"x".repeat(200)}`);
+  });
+
+  it("reports the validator message for JSON that breaks the schema", () => {
+    const c = checkJsonReply('{"c": 1}', validate);
+    assert.equal(c.ok, false);
+    if (!c.ok) assert.match(c.message, /; reply starts: \{"c": 1\}$/);
   });
 });
 
@@ -251,7 +290,6 @@ describe("isGeminiModel and resolveModel", () => {
   it("rejects explicit claude-* or unknown model with model_not_found", () => {
     const r1 = resolveModel({
       requestedModel: "claude-sonnet-5.5",
-      taskType: "code",
       liveModels: live,
       currentModel: "gemini-4-neon",
     });
@@ -260,7 +298,6 @@ describe("isGeminiModel and resolveModel", () => {
 
     const r2 = resolveModel({
       requestedModel: "gemini-99-unknown",
-      taskType: "code",
       liveModels: live,
       currentModel: "gemini-4-neon",
     });
@@ -272,13 +309,12 @@ describe("isGeminiModel and resolveModel", () => {
     const want =
       "Live Gemini models: gemini-4-hydrogen, gemini-4-neon, gemini-4-carbon, gemini-pro-orchestrator-neon.";
     for (const requestedModel of ["claude-sonnet-5.5", "gemini-99-unknown"]) {
-      const r = resolveModel({ requestedModel, taskType: "code", liveModels: live, currentModel: null });
+      const r = resolveModel({ requestedModel, liveModels: live, currentModel: null });
       assert.equal(r.ok, false);
       if (!r.ok) assert.ok(r.message.endsWith(want), r.message);
     }
     const noAlias = resolveModel({
       requestedModel: "carbon",
-      taskType: "code",
       liveModels: ["gemini-4-neon"],
       currentModel: null,
     });
@@ -289,7 +325,6 @@ describe("isGeminiModel and resolveModel", () => {
   it("rejects when zero live Gemini models are available", () => {
     const res = resolveModel({
       requestedModel: undefined,
-      taskType: "code",
       liveModels: ["claude-sonnet-5.5"],
       currentModel: "claude-sonnet-5.5",
     });
@@ -301,7 +336,6 @@ describe("isGeminiModel and resolveModel", () => {
     assert.deepEqual(
       resolveModel({
         requestedModel: "hydrogen",
-        taskType: "code",
         liveModels: live,
         currentModel: null,
       }),
@@ -310,7 +344,6 @@ describe("isGeminiModel and resolveModel", () => {
     assert.deepEqual(
       resolveModel({
         requestedModel: "orchestrator",
-        taskType: "code",
         liveModels: ["gemini-pro-orchestrator"],
         currentModel: null,
       }),
@@ -319,7 +352,6 @@ describe("isGeminiModel and resolveModel", () => {
     assert.deepEqual(
       resolveModel({
         requestedModel: "orchestrator",
-        taskType: "code",
         liveModels: live,
         currentModel: null,
       }),
@@ -331,7 +363,6 @@ describe("isGeminiModel and resolveModel", () => {
     assert.deepEqual(
       resolveModel({
         requestedModel: undefined,
-        taskType: "search",
         liveModels: live,
         currentModel: null,
       }),
@@ -340,7 +371,6 @@ describe("isGeminiModel and resolveModel", () => {
     assert.deepEqual(
       resolveModel({
         requestedModel: undefined,
-        taskType: "review",
         liveModels: live,
         currentModel: null,
       }),
@@ -349,7 +379,6 @@ describe("isGeminiModel and resolveModel", () => {
     assert.deepEqual(
       resolveModel({
         requestedModel: undefined,
-        taskType: "code",
         liveModels: ["gemini-4-carbon", "gemini-4-hydrogen"],
         currentModel: null,
       }),
@@ -358,7 +387,6 @@ describe("isGeminiModel and resolveModel", () => {
     assert.deepEqual(
       resolveModel({
         requestedModel: undefined,
-        taskType: "code",
         liveModels: ["gemini-4-carbon", "gemini-4-neon"],
         currentModel: null,
       }),
@@ -367,7 +395,6 @@ describe("isGeminiModel and resolveModel", () => {
     assert.deepEqual(
       resolveModel({
         requestedModel: undefined,
-        taskType: "code",
         liveModels: ["gemini-custom-preview"],
         currentModel: "gemini-custom-preview",
       }),
@@ -529,5 +556,11 @@ describe("classifyError", () => {
     const notFound = classifyError({ code: -32002, message: "Session not found" }, "", "session_load");
     assert.equal(notFound.error_code, "invalid_request");
     assert.equal(notFound.evictSession, true);
+  });
+
+  it("does not evict on stderr-only not-found text (child crash during session_load)", () => {
+    const crash = classifyError(null, "Session x not found", "session_load");
+    assert.equal(crash.error_code, "protocol_error");
+    assert.equal(crash.evictSession, false);
   });
 });

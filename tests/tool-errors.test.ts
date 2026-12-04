@@ -67,6 +67,10 @@ describe("tool failure reporting", () => {
       ]);
       assert.equal((hook.warnings as string[]).length, 1);
 
+      // A failed call past the tool-call cap keeps no name: the label falls back to "tool".
+      const pastCap = await run("go [NAMED_FAIL_PASTCAP]");
+      assert.deepEqual(pastCap.tool_errors, [{ tool: "tool", error: "failed", count: 1 }]);
+
       // A command that ran and exited non-zero is no tool failure; clean runs add no keys.
       // Command stdout that contains the failure phrase is no failure either.
       for (const prompt of ["go [TOOL_FAIL:exit:1]", "go [TOOL_FAIL:echo:1]", "go [TOOL_CALL]", "go"]) {
@@ -77,6 +81,41 @@ describe("tool failure reporting", () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe("turnReport", () => {
+  const base = { denyExec: false, ranUnaskedExec: false, toolCalls: [], toolErrors: [] };
+  const fail = { tool: "run_command", error: SANDBOX_LINE };
+
+  it("is empty for a clean turn and keeps absent fields absent", () => {
+    assert.deepEqual(routing.turnReport(base, false), {});
+  });
+
+  it("returns tool_calls only when verbose", () => {
+    const toolCalls = [{ kind: "read", title: "Read x", status: "completed" }];
+    assert.deepEqual(routing.turnReport({ ...base, toolCalls }, true), { tool_calls: toolCalls });
+    assert.deepEqual(routing.turnReport({ ...base, toolCalls }, false), {});
+  });
+
+  it("summarizes tool errors and adds the known-cause warning", () => {
+    const r = routing.turnReport({ ...base, toolErrors: [fail, fail] }, false);
+    assert.deepEqual(r.tool_errors, [{ ...fail, count: 2 }]);
+    assert.equal(r.warnings?.length, 1);
+    assert.match(r.warnings![0], /sandbox could not start/);
+  });
+
+  it("warns that deny_exec was not enforced only when denied and an unasked exec ran", () => {
+    const warn = (denyExec: boolean, ranUnaskedExec: boolean) =>
+      routing.turnReport({ ...base, denyExec, ranUnaskedExec }, false).warnings;
+    assert.match(warn(true, true)![0], /^deny_exec was not enforced: agy ran a command without asking\./);
+    assert.equal(warn(true, false), undefined);
+    assert.equal(warn(false, true), undefined);
+    const both = routing.turnReport(
+      { ...base, denyExec: true, ranUnaskedExec: true, toolErrors: [fail] },
+      false,
+    );
+    assert.equal(both.warnings?.length, 2);
   });
 });
 

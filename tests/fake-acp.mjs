@@ -204,6 +204,10 @@ rl.on("line", async (line) => {
       });
       return;
     }
+    if (process.env.FAKE_ACP_LOAD_CRASH === "1") {
+      process.stderr.write("Session not found\n");
+      process.exit(1);
+    }
     // Emit replayed history updates before responding (must be dropped by AcpRunner!)
     writeMsg({
       jsonrpc: "2.0",
@@ -238,6 +242,7 @@ rl.on("line", async (line) => {
       });
       return;
     }
+    session.cfgCalls = (session.cfgCalls ?? 0) + 1;
     if (params?.configId === "model") {
       session.model = params.value;
     } else if (params?.configId === "thought_level") {
@@ -324,6 +329,17 @@ rl.on("line", async (line) => {
       return;
     }
 
+    const slowFail = promptText.match(/\[SLOW_FAIL:(\d+)\]/);
+    if (slowFail) {
+      await new Promise((r) => setTimeout(r, Number(slowFail[1])));
+      writeMsg({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32000, message: "Command failed" },
+      });
+      return;
+    }
+
     if (promptText.includes("[QUOTA_ERROR]")) {
       writeMsg({
         jsonrpc: "2.0",
@@ -391,6 +407,56 @@ rl.on("line", async (line) => {
           },
         },
       });
+    }
+
+    const sendUpdate = (update) =>
+      writeMsg({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update },
+      });
+
+    if (promptText.includes("[NOID_UPDATES]")) {
+      sendUpdate({ sessionUpdate: "tool_call", toolCallId: "tc-n1", kind: "read", status: "in_progress" });
+      for (let i = 0; i < 3; i += 1) {
+        sendUpdate({ sessionUpdate: "tool_call_update", status: "completed" });
+      }
+    }
+
+    if (promptText.includes("[UNASKED_EXEC:noid]")) {
+      sendUpdate({ sessionUpdate: "tool_call_update", kind: "execute", status: "completed" });
+    }
+    if (promptText.includes("[UNASKED_EXEC:failed]")) {
+      sendUpdate({ sessionUpdate: "tool_call", toolCallId: "tc-f1", kind: "execute", status: "in_progress" });
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: "tc-f1", status: "failed" });
+    }
+    if (promptText.includes("[UNASKED_EXEC:nokind]")) {
+      sendUpdate({ sessionUpdate: "tool_call", toolCallId: "tc-k1", status: "completed" });
+    }
+    if (promptText.includes("[UNASKED_EXEC:pastcap]")) {
+      for (let i = 0; i < 1000; i += 1) {
+        sendUpdate({ sessionUpdate: "tool_call", toolCallId: `tc-cap-${i}`, kind: "read", status: "completed" });
+      }
+      sendUpdate({ sessionUpdate: "tool_call", toolCallId: "tc-cap-x", kind: "execute", status: "completed" });
+    }
+    if (promptText.includes("[NAMED_FAIL_PASTCAP]")) {
+      for (let i = 0; i < 1000; i += 1) {
+        sendUpdate({ sessionUpdate: "tool_call", toolCallId: `tc-cap-${i}`, kind: "read", status: "completed" });
+      }
+      sendUpdate({ sessionUpdate: "tool_call", toolCallId: "tc-x", name: "run_command", status: "in_progress" });
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: "tc-x", status: "failed" });
+    }
+    if (promptText.includes("[ASKED_EXEC_COMPLETED]")) {
+      sendUpdate({ sessionUpdate: "tool_call", toolCallId: "tc-a1", kind: "execute", status: "pending" });
+      await sendInboundRequest("session/request_permission", {
+        sessionId: sid,
+        toolCall: { toolCallId: "tc-a1", kind: "execute", title: "Run shell" },
+        options: [
+          { optionId: "allow", kind: "allow_once" },
+          { optionId: "deny", kind: "reject_once" },
+        ],
+      });
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: "tc-a1", status: "completed" });
     }
 
     if (promptText.includes("[PERM_EXEC]")) {
@@ -675,7 +741,7 @@ rl.on("line", async (line) => {
           sessionUpdate: "agent_message_chunk",
           content: {
             type: "text",
-            text: `pid=${process.pid} turn=${session.turns} cwd=${session.cwd} sys=${session.systemPromptAppend ?? "none"} prompt=${promptText}`,
+            text: `pid=${process.pid} turn=${session.turns} cwd=${session.cwd} cfgcalls=${session.cfgCalls ?? 0} sys=${session.systemPromptAppend ?? "none"} prompt=${promptText}`,
           },
         },
       },

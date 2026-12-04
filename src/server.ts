@@ -2,12 +2,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { AcpRunner, type ProgressInfo } from "./acp.js";
+import pkg from "../package.json" with { type: "json" };
 
 const runner = new AcpRunner();
 
 const server = new McpServer({
   name: "agy-subagent",
-  version: "0.2.4",
+  version: pkg.version,
 });
 
 server.registerTool(

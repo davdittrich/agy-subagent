@@ -29,8 +29,10 @@ export interface ValidatedRequest {
   timeoutMs?: number;
   digest: boolean;
   skill?: string;
-  jsonSchema?: Record<string, unknown>;
-  jsonValidator?: (input: unknown) => { valid: boolean; errorMessage?: string; data?: unknown };
+  json?: {
+    schema: Record<string, unknown>;
+    validate: (input: unknown) => { valid: boolean; errorMessage?: string };
+  };
 }
 
 export interface ToolCallSummary {
@@ -68,6 +70,9 @@ export interface AgyRunError {
   usage: Record<string, unknown> | null;
   duration_ms: number;
   partial_response?: string;
+  tool_calls?: ToolCallSummary[];
+  tool_errors?: ToolError[];
+  warnings?: string[];
 }
 
 export const ERROR_HINTS: Record<ErrorCode, string> = {
@@ -131,6 +136,19 @@ export function parseJsonReply(text: string): unknown | undefined {
   }
 }
 
+export function checkJsonReply(
+  text: string,
+  validate: NonNullable<ValidatedRequest["json"]>["validate"],
+): { ok: true; value: unknown } | { ok: false; message: string } {
+  const value = parseJsonReply(text);
+  const check = value === undefined ? undefined : validate(value);
+  if (check?.valid) return { ok: true, value };
+  return {
+    ok: false,
+    message: `${check ? check.errorMessage : "reply is not JSON"}; reply starts: ${text.slice(0, 200)}`,
+  };
+}
+
 const VALID_TASK_TYPES = new Set<string>(["search", "review", "code"]);
 const VALID_THOUGHT_LEVELS = new Set<string>(["low", "medium", "high", "xhigh"]);
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -142,22 +160,16 @@ const ALIAS_MAP: Record<string, readonly string[]> = {
   orchestrator: ["gemini-pro-orchestrator-neon", "gemini-pro-orchestrator"],
 };
 
-const TASK_TYPE_LADDERS: Record<
-  TaskType,
-  { models: readonly string[]; defaultThoughtLevel: ThoughtLevel }
-> = {
-  search: {
-    models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
-    defaultThoughtLevel: "medium",
-  },
-  review: {
-    models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
-    defaultThoughtLevel: "high",
-  },
-  code: {
-    models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
-    defaultThoughtLevel: "medium",
-  },
+const MODEL_LADDER: readonly string[] = [
+  "gemini-4-hydrogen",
+  "gemini-4-neon",
+  "gemini-4-carbon",
+];
+
+const DEFAULT_THOUGHT: Record<TaskType, ThoughtLevel> = {
+  search: "medium",
+  review: "high",
+  code: "medium",
 };
 
 const RE_UNAUTHENTICATED =
@@ -260,8 +272,7 @@ export function validateRequest(
     return invalidError("skill must match [A-Za-z0-9_.:-], 1-100 characters, when set.");
   }
 
-  let jsonSchema: Record<string, unknown> | undefined;
-  let jsonValidator: ValidatedRequest["jsonValidator"];
+  let json: ValidatedRequest["json"];
   if (obj.json_schema !== undefined) {
     if (
       typeof obj.json_schema !== "object" ||
@@ -270,9 +281,9 @@ export function validateRequest(
     ) {
       return invalidError("json_schema must be an object when set.");
     }
-    jsonSchema = obj.json_schema as Record<string, unknown>;
+    const schema = obj.json_schema as Record<string, unknown>;
     try {
-      jsonValidator = new AjvJsonSchemaValidator().getValidator(jsonSchema);
+      json = { schema, validate: new AjvJsonSchemaValidator().getValidator(schema) };
     } catch (e) {
       return invalidError(
         `json_schema is not a valid JSON Schema: ${(e as Error).message}`,
@@ -311,8 +322,7 @@ export function validateRequest(
       timeoutMs,
       digest: obj.digest ?? false,
       skill: obj.skill,
-      jsonSchema,
-      jsonValidator,
+      json,
     },
   };
 }
@@ -369,6 +379,11 @@ export function autofsTopLevelMounts(mountinfo: string): string[] {
   return [...out];
 }
 
+export const isUnder = (p: string, m: string): boolean => p === m || p.startsWith(`${m}/`);
+// True when a child that hides these mounts cannot see cwd.
+export const hidesCwd = (hidden: readonly string[], cwd: string): boolean =>
+  hidden.some((m) => isUnder(cwd, m));
+
 // Like parseAcpCmd, but a default command (no AGY_SUBAGENT_ACP_CMD) is wrapped in a private
 // mount namespace that hides each top-level autofs mount. --sandbox stays on. The host reads are
 // thunks so a user-set command costs nothing; `keep` lists paths (session cwd, HOME) whose mount
@@ -378,15 +393,17 @@ export function resolveAcpCmd(
   readMountinfo: () => string,
   canWrap: () => boolean,
   keep: readonly string[],
-): { ok: true; cmd: string[] } | { ok: false; message: string } {
+): { ok: true; cmd: string[]; hidden: string[] } | { ok: false; message: string } {
   const parsed = parseAcpCmd(raw);
-  if (!parsed.ok || !isDefaultCmd(raw)) return parsed;
+  if (!parsed.ok) return parsed;
+  if (!isDefaultCmd(raw)) return { ...parsed, hidden: [] };
   const mounts = autofsTopLevelMounts(readMountinfo()).filter(
-    (m) => !keep.some((k) => k === m || k.startsWith(`${m}/`)),
+    (m) => !keep.some((k) => isUnder(k, m)),
   );
-  if (mounts.length === 0 || !canWrap()) return parsed;
+  if (mounts.length === 0 || !canWrap()) return { ...parsed, hidden: [] };
   return {
     ok: true,
+    hidden: mounts,
     cmd: [
       "bwrap", "--bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
       "--die-with-parent", ...mounts.flatMap((m) => ["--tmpfs", m]), ...parsed.cmd,
@@ -451,6 +468,31 @@ export function warningsFor(errors: readonly ToolError[]): string[] {
   return KNOWN_CAUSES.filter(([re]) => errors.some((e) => re.test(e.error))).map(([, msg]) => msg);
 }
 
+const DENY_EXEC_NOT_ENFORCED =
+  "deny_exec was not enforced: agy ran a command without asking. agy skips permission requests when toolPermission is always-proceed; set request-review or strict in agy's settings.json, or wrap the child with a read-only sandbox via AGY_SUBAGENT_ACP_CMD.";
+
+export type TurnReport = Pick<AgyRunSuccess, "tool_calls" | "tool_errors" | "warnings">;
+
+/** Per-turn report shared by the success result and the schema_mismatch error. */
+export function turnReport(
+  turn: {
+    denyExec: boolean;
+    ranUnaskedExec: boolean;
+    toolCalls: Iterable<ToolCallSummary>;
+    toolErrors: Iterable<{ tool: string; error: string }>;
+  },
+  verbose: boolean,
+): TurnReport {
+  const report: TurnReport = {};
+  if (verbose) report.tool_calls = Array.from(turn.toolCalls);
+  const toolErrors = summarizeToolErrors(turn.toolErrors);
+  const warnings = warningsFor(toolErrors);
+  if (turn.denyExec && turn.ranUnaskedExec) warnings.push(DENY_EXEC_NOT_ENFORCED);
+  if (toolErrors.length > 0) report.tool_errors = toolErrors;
+  if (warnings.length > 0) report.warnings = warnings;
+  return report;
+}
+
 export function parseCancelGraceMs(raw: string | undefined): number {
   if (raw === undefined || raw.trim().length === 0) return 5000;
   const n = Number(raw);
@@ -464,7 +506,6 @@ export function isGeminiModel(modelId: string): boolean {
 
 export function resolveModel(opts: {
   requestedModel?: string;
-  taskType: TaskType;
   liveModels: readonly string[];
   currentModel: string | null;
 }): { ok: true; model: string } | { ok: false; error_code: "model_not_found"; message: string } {
@@ -512,8 +553,7 @@ export function resolveModel(opts: {
     return { ok: true, model: opts.requestedModel };
   }
 
-  const ladder = TASK_TYPE_LADDERS[opts.taskType].models;
-  for (const candidate of ladder) {
+  for (const candidate of MODEL_LADDER) {
     if (liveSet.has(candidate)) {
       return { ok: true, model: candidate };
     }
@@ -554,9 +594,7 @@ export function resolveThoughtLevel(opts: {
     return { ok: true, thoughtLevel: null };
   }
 
-  const taskDefault = opts.taskType
-    ? TASK_TYPE_LADDERS[opts.taskType].defaultThoughtLevel
-    : null;
+  const taskDefault = opts.taskType ? DEFAULT_THOUGHT[opts.taskType] : null;
 
   let candidates: Array<string | null>;
   if (opts.mode === "turn1") {
@@ -671,7 +709,7 @@ export function classifyError(
 
   if (
     phase === "session_load" &&
-    (rpcCode === -32002 || RE_NOT_FOUND.test(rpcMsg) || RE_NOT_FOUND.test(stderrSlice))
+    (rpcCode === -32002 || RE_NOT_FOUND.test(rpcMsg))
   ) {
     return {
       error_code: "invalid_request",

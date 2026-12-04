@@ -147,6 +147,31 @@ describe("CUJ 2: Warm multi-turn sessions, follow-up overrides, and crash recove
     });
   });
 
+  it("keeps a non-default model and thought level on a warm follow-up without re-sending config", async () => {
+    await withMcpClient({}, async (client) => {
+      const t1 = parseToolJson(
+        await client.callTool({
+          name: "agy_run",
+          arguments: { prompt: "first", task_type: "search", model: "carbon", thought_level: "low" },
+        }),
+      );
+      assert.equal(t1.model, "gemini-4-carbon");
+      assert.equal(t1.thought_level, "low");
+      assert.ok((t1.response as string).includes("cfgcalls=2"));
+
+      const t2 = parseToolJson(
+        await client.callTool({
+          name: "agy_run",
+          arguments: { session_id: t1.session_id, prompt: "follow-up" },
+        }),
+      );
+      assert.equal(t2.model, "gemini-4-carbon");
+      assert.equal(t2.thought_level, "low");
+      // The agent already holds both values: the follow-up must send no set_config_option.
+      assert.ok((t2.response as string).includes("cfgcalls=2"));
+    });
+  });
+
   it("recovers transparently after child crash via session/load and drops replayed updates", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-cuj2-"));
     const stateFile = path.join(tmpDir, "sessions.json");
@@ -187,6 +212,33 @@ describe("CUJ 2: Warm multi-turn sessions, follow-up overrides, and crash recove
         assert.equal(t3.thought_level, "medium");
         assert.ok(!(t3.response as string).includes("REPLAYED_HISTORY_MUST_BE_DROPPED"));
       });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the session when the child crashes during session/load", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-loadcrash-"));
+    const stateFile = path.join(tmpDir, "sessions.json");
+    try {
+      await withMcpClient(
+        { FAKE_ACP_STATE_FILE: stateFile, FAKE_ACP_LOAD_CRASH: "1" },
+        async (client) => {
+          const t1 = parseToolJson(
+            await client.callTool({ name: "agy_run", arguments: { prompt: "turn 1", cwd: tmpDir } }),
+          );
+          const sid = t1.session_id as string;
+          await client.callTool({ name: "agy_run", arguments: { session_id: sid, prompt: "[CRASH_NOW]" } });
+          const res = await client.callTool({
+            name: "agy_run",
+            arguments: { session_id: sid, prompt: "follow-up" },
+          });
+          assert.equal(res.isError, true);
+          const body = parseToolJson(res);
+          assert.equal(body.error_code, "protocol_error");
+          assert.equal(body.session_id, sid);
+        },
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -637,6 +689,43 @@ describe("CUJ 5: Opt-in deny_exec permissions and actionable error mapping", () 
     });
   });
 
+  it("warns for each shape of unasked exec, and not for an asked one", async () => {
+    await withMcpClient({}, async (client) => {
+      const run = async (prompt: string) =>
+        parseToolJson(
+          await client.callTool({ name: "agy_run", arguments: { prompt, deny_exec: true } }),
+        );
+      const warned = (b: Record<string, unknown>) =>
+        ((b.warnings ?? []) as string[]).some((w) => /deny_exec was not enforced/.test(w));
+      for (const shape of ["noid", "failed", "nokind", "pastcap"]) {
+        assert.ok(warned(await run(`[UNASKED_EXEC:${shape}]`)), shape);
+      }
+      assert.ok(!warned(await run("[ASKED_EXEC_COMPLETED]")));
+    });
+  });
+
+  it("does not take a concurrent session's stderr for its own failure", async () => {
+    await withMcpClient({}, async (client) => {
+      const call = (prompt: string) => client.callTool({ name: "agy_run", arguments: { prompt } });
+      const b = call("[SLOW_FAIL:400]");
+      await new Promise((r) => setTimeout(r, 100));
+      const a = await call("[AUTH_STDERR_ERROR]");
+      // B's own failure carries no stderr of its own; A's UNAUTHENTICATED line is not B's.
+      assert.equal(parseToolJson(await b).error_code, "protocol_error");
+      // Trade-off: with overlap, A also loses its stderr-only label.
+      assert.equal(parseToolJson(a).error_code, "protocol_error");
+    });
+  });
+
+  it("counts id-less tool_call_update events zero times", async () => {
+    await withMcpClient({}, async (client) => {
+      const body = parseToolJson(
+        await client.callTool({ name: "agy_run", arguments: { prompt: "[NOID_UPDATES]" } }),
+      );
+      assert.equal(body.tool_calls_count, 1);
+    });
+  });
+
   it("maps all remaining reachable MCP error codes with exact hints and session_id", async () => {
     await withMcpClient({}, async (client) => {
       // model_not_found
@@ -849,6 +938,37 @@ describe("output contracts: digest and json_schema", () => {
       assert.equal(parseToolJson(echo).error_code, "schema_mismatch");
       assert.match(parseToolJson(echo).message as string, /reply is not JSON; reply starts: pid=/);
     });
+  });
+
+  it("keeps tool_errors, warnings and the turn_end log on a schema_mismatch turn", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-c39-"));
+    const logFile = path.join(tmpDir, "agy.jsonl");
+    try {
+      await withMcpClient({ AGY_SUBAGENT_LOG_FILE: logFile }, async (client) => {
+        const res = await client.callTool({
+          name: "agy_run",
+          arguments: { prompt: "[TOOL_FAIL:sandbox:1][JSON_BAD]", json_schema: schema },
+        });
+        assert.equal(res.isError, true);
+        const body = parseToolJson(res);
+        assert.equal(body.error_code, "schema_mismatch");
+        assert.equal((body.tool_errors as unknown[]).length, 1);
+        assert.ok((body.warnings as string[]).some((w) => /sandbox could not start/.test(w)));
+      });
+      const events = fs
+        .readFileSync(logFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+      const ends = events.filter((e) => e.event === "turn_end");
+      assert.equal(events.filter((e) => e.event === "turn_start").length, ends.length);
+      assert.deepEqual(
+        ends.map((e) => e.error_code),
+        ["schema_mismatch"],
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("rejects an uncompilable json_schema before any agy call", async () => {

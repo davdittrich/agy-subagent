@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import pkg from "../package.json" with { type: "json" };
 import {
   buildTurn1PromptAndMeta,
   classifyError,
@@ -8,9 +9,10 @@ import {
   isGeminiModel,
   parseCancelGraceMs,
   resolveAcpCmd,
-  summarizeToolErrors,
+  hidesCwd,
   toolFailure,
-  warningsFor,
+  turnReport,
+  checkJsonReply,
   resolveModel,
   resolveThoughtLevel,
   shouldDenyExec,
@@ -19,13 +21,13 @@ import {
   appendSkillContract,
   readSetting,
   resolveSkill,
-  parseJsonReply,
   type AgyRunError,
   type AgyRunSuccess,
   type ErrorCode,
   type RpcErrorShape,
   type TaskType,
   type ToolCallSummary,
+  type TurnReport,
   type ValidatedRequest,
 } from "./routing.js";
 
@@ -34,6 +36,10 @@ const MAX_REPLY_BYTES = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES = 8 * 1024;
 const MAX_TOOL_CALLS = 1000;
 const CLOSING_WAIT_MS = 3000;
+
+// agy may omit kind; an unknown tool could execute, so deny-exec fails closed.
+const isExecLike = (kind: string | undefined): boolean =>
+  kind === "execute" || kind === undefined;
 
 function readMountinfo(): string {
   try {
@@ -95,6 +101,7 @@ interface ActiveTurnState {
   responseBytes: number;
   toolCallsMap: Map<string, ToolCallSummary>;
   askedToolCallIds: Set<string>;
+  ranUnaskedExec: boolean;
   toolErrorsMap: Map<string, { tool: string; error: string }>;
   toolNames: Map<string, string>;
   toolCallsCount: number;
@@ -106,9 +113,14 @@ interface ActiveTurnState {
 interface ParsedConfigInfo {
   liveModels: string[];
   currentModel: string | null;
-  supportedThoughtLevels: string[] | null;
+  supportedThoughtLevels: readonly string[] | null;
   currentThoughtLevel: string | null;
 }
+
+type LiveConfig = Pick<
+  ParsedConfigInfo,
+  "currentModel" | "currentThoughtLevel" | "supportedThoughtLevels"
+>;
 
 class RpcError extends Error {
   readonly code?: number;
@@ -124,6 +136,7 @@ class ChildConn {
   readonly readyPromise: Promise<void>;
   readonly closedPromise: Promise<void>;
   activeCount = 0;
+  callersJoined = 0;
   retired = false;
   closing = false;
   liveModels: string[] = [];
@@ -147,6 +160,7 @@ class ChildConn {
 
   constructor(
     cmd: string[],
+    readonly hidden: readonly string[],
     onProtocolFatal: (conn: ChildConn, reason: string) => void,
     onUnexpectedExit: (conn: ChildConn) => void,
   ) {
@@ -230,21 +244,17 @@ class ChildConn {
             fs: { readTextFile: false, writeTextFile: false },
             terminal: false,
           },
-          clientInfo: { name: "agy-subagent", version: "0.2.4" },
+          clientInfo: { name: "agy-subagent", version: pkg.version },
         })
           .then((res) => {
-            const initRes = res as Record<string, unknown> | null;
-            const agentCaps = initRes?.agentCapabilities as
-              | Record<string, unknown>
-              | undefined;
-            const meta = agentCaps?._meta as Record<string, unknown> | undefined;
-            const antigravity = meta?.antigravity as
-              | Record<string, unknown>
-              | undefined;
-            const sysPrompt = antigravity?.systemPrompt as
-              | Record<string, unknown>
-              | undefined;
-            this.supportsSystemPromptAppend = sysPrompt?.append === true;
+            type InitRes = {
+              agentCapabilities?: {
+                _meta?: { antigravity?: { systemPrompt?: { append?: unknown } } };
+              };
+            } | null;
+            this.supportsSystemPromptAppend =
+              (res as InitRes)?.agentCapabilities?._meta?.antigravity?.systemPrompt
+                ?.append === true;
             resolve();
           })
           .catch(reject);
@@ -264,10 +274,6 @@ class ChildConn {
     const ringStart = this.stderrTotalBytes - all.length;
     const sliceStart = Math.max(0, offset - ringStart);
     return all.subarray(sliceStart).toString("utf8");
-  }
-
-  getStderrTail(): string {
-    return Buffer.concat(this.stderrChunks).toString("utf8");
   }
 
   private appendStderr(chunk: Buffer): void {
@@ -428,20 +434,34 @@ class ChildConn {
         if (typeof update.kind === "string") existing.kind = update.kind;
         if (typeof update.title === "string") existing.title = update.title;
         if (typeof update.status === "string") existing.status = update.status;
-      } else if (turn.toolCallsMap.size < MAX_TOOL_CALLS) {
-        const entry: ToolCallSummary = {};
-        if (typeof update.kind === "string") entry.kind = update.kind;
-        if (typeof update.title === "string") entry.title = update.title;
-        if (typeof update.status === "string") entry.status = update.status;
-        if (toolCallId) {
+      } else {
+        const store = toolCallId !== "" && turn.toolCallsMap.size < MAX_TOOL_CALLS;
+        if (store) {
+          const entry: ToolCallSummary = {};
+          if (typeof update.kind === "string") entry.kind = update.kind;
+          if (typeof update.title === "string") entry.title = update.title;
+          if (typeof update.status === "string") entry.status = update.status;
           turn.toolCallsMap.set(toolCallId, entry);
         }
-        turn.toolCallsCount += 1;
-      } else if (kind === "tool_call") {
-        turn.toolCallsCount += 1;
+        if (store || kind === "tool_call") turn.toolCallsCount += 1;
       }
 
-      if (toolCallId && typeof update.name === "string") turn.toolNames.set(toolCallId, update.name);
+      // Unasked-exec detection (deny_exec). Known limits: an id-less update can
+      // never count as asked, nor can it be reported as a tool error; a call past the MAX_TOOL_CALLS cap whose status-only
+      // update has no kind counts as execute (fails closed); a failed unasked
+      // execute warns even if the command did not really run.
+      const effStatus =
+        typeof update.status === "string" ? update.status : existing?.status;
+      const effKind = typeof update.kind === "string" ? update.kind : existing?.kind;
+      if (
+        (effStatus === "completed" || effStatus === "failed") &&
+        isExecLike(effKind) &&
+        !turn.askedToolCallIds.has(toolCallId)
+      ) {
+        turn.ranUnaskedExec = true;
+      }
+
+      if (turn.toolCallsMap.has(toolCallId) && typeof update.name === "string") turn.toolNames.set(toolCallId, update.name);
       const failure = toolFailure(update, turn.toolNames.get(toolCallId) ?? existing?.kind);
       if (failure && toolCallId && turn.toolErrorsMap.size < MAX_TOOL_CALLS) {
         turn.toolErrorsMap.set(toolCallId, failure);
@@ -495,7 +515,7 @@ class ChildConn {
       ? (p.options as Array<Record<string, unknown>>)
       : [];
 
-    if (turn.denyExec && (kind === "execute" || kind === undefined)) {
+    if (turn.denyExec && isExecLike(kind)) {
       const rejectOnce = options.find((o) => o?.kind === "reject_once");
       if (typeof rejectOnce?.optionId === "string") {
         return { outcome: "selected", optionId: rejectOnce.optionId };
@@ -692,6 +712,7 @@ export class AcpRunner {
     session_id: string | null,
     usage: Record<string, unknown> | null,
     startTime: number,
+    report: TurnReport = {},
   ): AcpRunResult {
     return {
       ok: false,
@@ -702,6 +723,7 @@ export class AcpRunner {
         session_id,
         usage,
         duration_ms: Date.now() - startTime,
+        ...report,
       },
     };
   }
@@ -711,12 +733,16 @@ export class AcpRunner {
     return this.sessions.has(sessionId) ? sessionId : null;
   }
 
-  private acquireChild(cmd: string[]): ChildConn {
-    if (this.activeChild && !this.activeChild.closing && !this.activeChild.retired) {
-      return this.activeChild;
+  private acquireChild(cmd: string[], hidden: readonly string[], cwd: string): ChildConn {
+    const active = this.activeChild;
+    if (active && !active.closing && !active.retired) {
+      if (!hidesCwd(active.hidden, cwd)) return active;
+      // Its sandbox hides this cwd: let sibling turns finish, then replace it.
+      this.retireOrKill(active, 0);
     }
     const conn = new ChildConn(
       cmd,
+      hidden,
       (c) => {
         this.retireConn(c);
         this.logEvent("kill", { pid: c.pid ?? null, error_code: "protocol_error" });
@@ -762,20 +788,19 @@ export class AcpRunner {
     }
   }
 
-  private async applySessionConfig(opts: {
-    conn: ChildConn;
-    sessionId: string;
-    targetModel: string;
-    currentModel: string | null;
-    thoughtMode: "turn1" | "cached_followup" | "cold_load";
-    requestedThoughtLevel: ValidatedRequest["thoughtLevel"];
-    effectiveTaskType: TaskType | null;
-    sessionThoughtLevel: string | null;
-    liveCurrentThoughtLevel: string | null;
-    supportedThoughtLevels: readonly string[] | null;
-    cachedRecord?: SessionRecord;
-    raceWithAbort: <T>(p: Promise<T>) => Promise<T>;
-  }): Promise<
+  private async applySessionConfig(
+    conn: ChildConn,
+    sessionId: string,
+    live: LiveConfig,
+    target: {
+      model: string;
+      thoughtMode: "turn1" | "cached_followup" | "cold_load";
+      requestedThoughtLevel: ValidatedRequest["thoughtLevel"];
+      taskType: TaskType | null;
+    },
+    raceWithAbort: <T>(p: Promise<T>) => Promise<T>,
+    cachedRecord?: SessionRecord,
+  ): Promise<
     | {
         ok: true;
         thoughtLevel: string | null;
@@ -787,44 +812,44 @@ export class AcpRunner {
         message: string;
       }
   > {
-    let liveCurrentThought = opts.liveCurrentThoughtLevel;
-    let supportedThoughtLevels = opts.supportedThoughtLevels;
+    let liveCurrentThought = live.currentThoughtLevel;
+    let supportedThoughtLevels = live.supportedThoughtLevels;
     let modelSwitched = false;
 
-    if (opts.targetModel !== opts.currentModel) {
-      const setModelRes = await opts.raceWithAbort(
-        opts.conn.request("session/set_config_option", {
-          sessionId: opts.sessionId,
+    if (target.model !== live.currentModel) {
+      const setModelRes = await raceWithAbort(
+        conn.request("session/set_config_option", {
+          sessionId,
           configId: "model",
-          value: opts.targetModel,
+          value: target.model,
         }),
       );
       modelSwitched = true;
       const updated = parseConfigInfo(setModelRes);
-      if (updated.liveModels.length > 0) opts.conn.liveModels = updated.liveModels;
+      if (updated.liveModels.length > 0) conn.liveModels = updated.liveModels;
       supportedThoughtLevels = updated.supportedThoughtLevels;
       liveCurrentThought = updated.currentThoughtLevel;
     }
 
     const thoughtRes = resolveThoughtLevel({
-      mode: opts.thoughtMode,
-      requestedThoughtLevel: opts.requestedThoughtLevel,
-      taskType: opts.effectiveTaskType,
-      sessionThoughtLevel: opts.sessionThoughtLevel,
+      mode: target.thoughtMode,
+      requestedThoughtLevel: target.requestedThoughtLevel,
+      taskType: target.taskType,
+      sessionThoughtLevel: cachedRecord?.thoughtLevel ?? null,
       liveCurrentThoughtLevel: liveCurrentThought,
       supportedThoughtLevels,
     });
     if (!thoughtRes.ok) {
-      if (modelSwitched && opts.cachedRecord) opts.cachedRecord.conn = null;
+      if (modelSwitched && cachedRecord) cachedRecord.conn = null;
       return thoughtRes;
     }
 
     const targetThoughtLevel = thoughtRes.thoughtLevel;
     if (targetThoughtLevel !== null && targetThoughtLevel !== liveCurrentThought) {
       try {
-        const setThoughtRes = await opts.raceWithAbort(
-          opts.conn.request("session/set_config_option", {
-            sessionId: opts.sessionId,
+        const setThoughtRes = await raceWithAbort(
+          conn.request("session/set_config_option", {
+            sessionId,
             configId: "thought_level",
             value: targetThoughtLevel,
           }),
@@ -834,7 +859,7 @@ export class AcpRunner {
           supportedThoughtLevels = updated.supportedThoughtLevels;
         }
       } catch (err) {
-        if (modelSwitched && opts.cachedRecord) opts.cachedRecord.conn = null;
+        if (modelSwitched && cachedRecord) cachedRecord.conn = null;
         throw err;
       }
     }
@@ -871,11 +896,14 @@ export class AcpRunner {
     }
     const req: ValidatedRequest = validated.value;
 
+    const cached = req.sessionId ? this.sessions.get(req.sessionId) : undefined;
+    const cwd = cached?.cwd ?? req.cwdNormalized;
+    // Keep every known session cwd visible, so one child serves them all.
     const cmdParsed = resolveAcpCmd(
       readSetting("ACP_CMD"),
       readMountinfo,
       canWrap,
-      [req.cwdNormalized, process.env.HOME ?? ""],
+      [cwd, process.env.HOME ?? "", ...[...this.sessions.values()].map((s) => s.cwd)],
     );
     if (!cmdParsed.ok) {
       return this.makeError(
@@ -887,7 +915,6 @@ export class AcpRunner {
       );
     }
 
-    const cached = req.sessionId ? this.sessions.get(req.sessionId) : undefined;
     if (cached && req.cwdExplicit !== undefined && req.cwdExplicit !== cached.cwd) {
       return this.makeError(
         "invalid_request",
@@ -929,11 +956,9 @@ export class AcpRunner {
     const combinedSignal = AbortSignal.any(signals);
 
     const raceWithAbort = async <T>(promise: Promise<T>): Promise<T> => {
-      if (combinedSignal.aborted) {
-        throw new Error("__ABORTED__");
-      }
+      if (combinedSignal.aborted) throw combinedSignal.reason;
       return new Promise<T>((resolve, reject) => {
-        const onAbort = () => reject(new Error("__ABORTED__"));
+        const onAbort = () => reject(combinedSignal.reason);
         combinedSignal.addEventListener("abort", onAbort, { once: true });
         promise.then(
           (v) => {
@@ -954,6 +979,8 @@ export class AcpRunner {
     let callerRegistered = false;
     let waitingOnPreReadyAbort = false;
     let stderrOffset = 0;
+    let joinedAlone = false;
+    let joinSeq = 0;
     let turnState: ActiveTurnState | null = null;
     let promptInFlight = false;
     let currentPhase: "session_setup" | "session_load" | "prompt" = "session_setup";
@@ -969,19 +996,25 @@ export class AcpRunner {
       // Wait for closing prior connection before session/load
       if (cached?.conn && cached.conn.closing) {
         waitingOnPreReadyAbort = true;
-        await raceWithAbort(
+        const closed = await raceWithAbort(
           Promise.race([
-            cached.conn.closedPromise,
-            new Promise<never>((_, reject) => {
-              const t = setTimeout(
-                () => reject(new Error("__CLOSING_WAIT_TIMEOUT__")),
-                CLOSING_WAIT_MS,
-              );
+            cached.conn.closedPromise.then(() => true),
+            new Promise<boolean>((resolve) => {
+              const t = setTimeout(() => resolve(false), CLOSING_WAIT_MS);
               t.unref();
             }),
           ]),
         );
         waitingOnPreReadyAbort = false;
+        if (!closed) {
+          return this.makeError(
+            "protocol_error",
+            "Previous ACP child did not close in time.",
+            this.getSessionIdForError(claimedSessionId),
+            null,
+            startTime,
+          );
+        }
       }
 
       if (this.shuttingDown) {
@@ -994,8 +1027,10 @@ export class AcpRunner {
         );
       }
 
-      conn = this.acquireChild(cmdParsed.cmd);
+      conn = this.acquireChild(cmdParsed.cmd, cmdParsed.hidden, cwd);
+      joinedAlone = conn.activeCount === 0;
       conn.activeCount += 1;
+      joinSeq = ++conn.callersJoined;
       callerRegistered = true;
       stderrOffset = conn.getStderrOffset();
 
@@ -1003,9 +1038,7 @@ export class AcpRunner {
       try {
         await raceWithAbort(conn.readyPromise);
       } catch (err) {
-        if ((err as Error).message === "__ABORTED__") {
-          throw err;
-        }
+        if (combinedSignal.aborted && err === combinedSignal.reason) throw err;
         const spawnErr = err as NodeJS.ErrnoException;
         if (spawnErr.code === "ENOENT") {
           return this.makeError(
@@ -1052,9 +1085,10 @@ export class AcpRunner {
 
       let sessionId: string;
       let effectiveTaskType: TaskType | null;
-      let targetModel: string;
-      let targetThoughtLevel: string | null;
-      let supportedThoughtLevels: readonly string[] | null;
+      let live: LiveConfig;
+      let modelPick: { requested?: string; direct?: string };
+      let thoughtMode: "turn1" | "cached_followup" | "cold_load";
+      let errSid: string | null;
       let turnPrompt = req.prompt;
 
       if (!req.sessionId) {
@@ -1096,98 +1130,24 @@ export class AcpRunner {
 
         const info = parseConfigInfo(newRes);
         conn.liveModels = info.liveModels;
-        const modelRes = resolveModel({
-          requestedModel: req.model,
-          taskType: effectiveTaskType,
-          liveModels: conn.liveModels,
-          currentModel: info.currentModel,
-        });
-        if (!modelRes.ok) {
-          return this.makeError(
-            modelRes.error_code,
-            modelRes.message,
-            null,
-            null,
-            startTime,
-          );
-        }
-        targetModel = modelRes.model;
-
-        const cfgRes = await this.applySessionConfig({
-          conn,
-          sessionId,
-          targetModel,
-          currentModel: info.currentModel,
-          thoughtMode: "turn1",
-          requestedThoughtLevel: req.thoughtLevel,
-          effectiveTaskType,
-          sessionThoughtLevel: null,
-          liveCurrentThoughtLevel: info.currentThoughtLevel,
-          supportedThoughtLevels: info.supportedThoughtLevels,
-          raceWithAbort,
-        });
-        if (!cfgRes.ok) {
-          return this.makeError(
-            cfgRes.error_code,
-            cfgRes.message,
-            null,
-            null,
-            startTime,
-          );
-        }
-        targetThoughtLevel = cfgRes.thoughtLevel;
-        supportedThoughtLevels = cfgRes.supportedThoughtLevels;
+        live = info;
+        modelPick = { requested: req.model };
+        thoughtMode = "turn1";
+        errSid = null;
       } else if (cached && cached.conn === conn) {
         // Warm cached follow-up
         sessionId = req.sessionId;
         effectiveTaskType = req.taskTypeExplicit ?? cached.taskType;
 
-        if (req.model !== undefined) {
-          const modelRes = resolveModel({
-            requestedModel: req.model,
-            taskType: effectiveTaskType ?? "code",
-            liveModels: conn.liveModels,
-            currentModel: cached.model,
-          });
-          if (!modelRes.ok) {
-            return this.makeError(
-              modelRes.error_code,
-              modelRes.message,
-              sessionId,
-              null,
-              startTime,
-            );
-          }
-          targetModel = modelRes.model;
-        } else {
-          targetModel = cached.model;
-        }
-
-        const cfgRes = await this.applySessionConfig({
-          conn,
-          sessionId,
-          targetModel,
+        live = {
           currentModel: cached.model,
-          thoughtMode: "cached_followup",
-          requestedThoughtLevel: req.thoughtLevel,
-          effectiveTaskType,
-          sessionThoughtLevel: cached.thoughtLevel,
-          liveCurrentThoughtLevel: cached.thoughtLevel,
+          currentThoughtLevel: cached.thoughtLevel,
           supportedThoughtLevels: cached.supportedThoughtLevels,
-          cachedRecord: cached,
-          raceWithAbort,
-        });
-        if (!cfgRes.ok) {
-          return this.makeError(
-            cfgRes.error_code,
-            cfgRes.message,
-            sessionId,
-            null,
-            startTime,
-          );
-        }
-        targetThoughtLevel = cfgRes.thoughtLevel;
-        supportedThoughtLevels = cfgRes.supportedThoughtLevels;
+        };
+        modelPick =
+          req.model !== undefined ? { requested: req.model } : { direct: cached.model };
+        thoughtMode = "cached_followup";
+        errSid = sessionId;
       } else {
         // Crash recovery or cold uncached session/load
         sessionId = req.sessionId;
@@ -1215,64 +1175,58 @@ export class AcpRunner {
         const info = parseConfigInfo(loadRes);
         conn.liveModels = info.liveModels;
 
+        errSid = this.getSessionIdForError(sessionId);
         const desiredModel = req.model ?? cached?.model;
-        const currentModel = info.currentModel;
         if (desiredModel !== undefined) {
-          const modelRes = resolveModel({
-            requestedModel: desiredModel,
-            taskType: effectiveTaskType ?? "code",
-            liveModels: conn.liveModels,
-            currentModel,
-          });
-          if (!modelRes.ok) {
-            return this.makeError(
-              modelRes.error_code,
-              modelRes.message,
-              this.getSessionIdForError(sessionId),
-              null,
-              startTime,
-            );
-          }
-          targetModel = modelRes.model;
+          modelPick = { requested: desiredModel };
         } else {
+          const currentModel = info.currentModel;
           if (!currentModel || !isGeminiModel(currentModel)) {
             return this.makeError(
               "model_not_found",
               `Loaded session model "${currentModel ?? "unknown"}" is not a Gemini model.`,
-              this.getSessionIdForError(sessionId),
+              errSid,
               null,
               startTime,
             );
           }
-          targetModel = currentModel;
+          modelPick = { direct: currentModel };
         }
-
-        const cfgRes = await this.applySessionConfig({
-          conn,
-          sessionId,
-          targetModel,
-          currentModel,
-          thoughtMode: cached ? "cached_followup" : "cold_load",
-          requestedThoughtLevel: req.thoughtLevel,
-          effectiveTaskType,
-          sessionThoughtLevel: cached?.thoughtLevel ?? null,
-          liveCurrentThoughtLevel: info.currentThoughtLevel,
-          supportedThoughtLevels: info.supportedThoughtLevels,
-          cachedRecord: cached,
-          raceWithAbort,
-        });
-        if (!cfgRes.ok) {
-          return this.makeError(
-            cfgRes.error_code,
-            cfgRes.message,
-            this.getSessionIdForError(sessionId),
-            null,
-            startTime,
-          );
-        }
-        targetThoughtLevel = cfgRes.thoughtLevel;
-        supportedThoughtLevels = cfgRes.supportedThoughtLevels;
+        live = info;
+        thoughtMode = cached ? "cached_followup" : "cold_load";
       }
+
+      const modelRes =
+        modelPick.direct !== undefined
+          ? { ok: true as const, model: modelPick.direct }
+          : resolveModel({
+              requestedModel: modelPick.requested,
+              liveModels: conn.liveModels,
+              currentModel: live.currentModel,
+            });
+      if (!modelRes.ok) {
+        return this.makeError(modelRes.error_code, modelRes.message, errSid, null, startTime);
+      }
+      const targetModel = modelRes.model;
+
+      const cfgRes = await this.applySessionConfig(
+        conn,
+        sessionId,
+        live,
+        {
+          model: targetModel,
+          thoughtMode,
+          requestedThoughtLevel: req.thoughtLevel,
+          taskType: effectiveTaskType,
+        },
+        raceWithAbort,
+        cached,
+      );
+      if (!cfgRes.ok) {
+        return this.makeError(cfgRes.error_code, cfgRes.message, errSid, null, startTime);
+      }
+      const targetThoughtLevel = cfgRes.thoughtLevel;
+      const supportedThoughtLevels = cfgRes.supportedThoughtLevels;
 
       this.sessions.set(sessionId, {
         cwd: cached?.cwd ?? req.cwdNormalized,
@@ -1298,6 +1252,7 @@ export class AcpRunner {
         responseBytes: 0,
         toolCallsMap: new Map(),
         askedToolCallIds: new Set(),
+        ranUnaskedExec: false,
         toolErrorsMap: new Map(),
         toolNames: new Map(),
         toolCallsCount: 0,
@@ -1330,7 +1285,7 @@ export class AcpRunner {
                 resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType),
               ),
               req.digest,
-              req.jsonSchema,
+              req.json?.schema,
             ),
           },
         ],
@@ -1350,77 +1305,46 @@ export class AcpRunner {
           ? (promptObj.usage as Record<string, unknown>)
           : null) ?? turnState.lastUsageUpdate;
 
-      const data: AgyRunSuccess = {
-        session_id: sessionId,
-        model: targetModel,
-        thought_level: targetThoughtLevel,
-        response: turnState.responseChunks.join(""),
-        tool_calls_count: turnState.toolCallsCount,
-        usage,
-        duration_ms: Date.now() - startTime,
-        stop_reason: stopReason,
-      };
-      if (req.verbose) {
-        data.tool_calls = Array.from(turnState.toolCallsMap.values());
-      }
-      const toolErrors = summarizeToolErrors(turnState.toolErrorsMap.values());
-      if (toolErrors.length > 0) {
-        data.tool_errors = toolErrors;
-        const warnings = warningsFor(toolErrors);
-        if (warnings.length > 0) data.warnings = warnings;
-      }
-      const asked = turnState.askedToolCallIds;
-      if (
-        turnState.denyExec &&
-        Array.from(turnState.toolCallsMap).some(
-          ([id, t]) =>
-            t.kind === "execute" && t.status === "completed" && !asked.has(id),
-        )
-      ) {
-        data.warnings = [
-          ...(data.warnings ?? []),
-          "deny_exec was not enforced: agy ran a command without asking. agy skips permission requests when toolPermission is always-proceed; set request-review or strict in agy's settings.json, or wrap the child with a read-only sandbox via AGY_SUBAGENT_ACP_CMD.",
-        ];
-      }
-
-      if (req.jsonValidator) {
-        const parsed = parseJsonReply(data.response);
-        const check = req.jsonValidator(parsed);
-        if (parsed === undefined || !check.valid) {
-          return this.makeError(
-            "schema_mismatch",
-            `${parsed === undefined ? "reply is not JSON" : check.errorMessage}; reply starts: ${data.response.slice(0, 200)}`,
-            sessionId,
-            usage,
-            startTime,
-          );
-        }
-        data.structured_output = parsed;
-      }
+      const response = turnState.responseChunks.join("");
+      const report = turnReport(
+        {
+          denyExec: turnState.denyExec,
+          ranUnaskedExec: turnState.ranUnaskedExec,
+          toolCalls: turnState.toolCallsMap.values(),
+          toolErrors: turnState.toolErrorsMap.values(),
+        },
+        req.verbose,
+      );
+      const check = req.json ? checkJsonReply(response, req.json.validate) : null;
+      const duration_ms = Date.now() - startTime;
 
       this.logEvent("turn_end", {
         session_id: sessionId,
         pid: conn.pid ?? null,
-        duration_ms: data.duration_ms,
-        error_code: null,
+        duration_ms,
+        error_code: check && !check.ok ? "schema_mismatch" : null,
       });
 
+      if (check && !check.ok) {
+        return this.makeError("schema_mismatch", check.message, sessionId, usage, startTime, report);
+      }
+      const data: AgyRunSuccess = {
+        session_id: sessionId,
+        model: targetModel,
+        thought_level: targetThoughtLevel,
+        response,
+        tool_calls_count: turnState.toolCallsCount,
+        ...report,
+        usage,
+        duration_ms,
+        stop_reason: stopReason,
+      };
+      if (check) data.structured_output = check.value;
       return { ok: true, data };
     } catch (err) {
-      const msg = (err as Error).message;
       const sid = claimedSessionId ? this.getSessionIdForError(claimedSessionId) : null;
 
-      if (msg === "__CLOSING_WAIT_TIMEOUT__") {
-        return this.makeError(
-          "protocol_error",
-          "Previous ACP child did not close in time.",
-          sid,
-          null,
-          startTime,
-        );
-      }
-
-      if (msg === "__ABORTED__") {
+      if (combinedSignal.aborted && err === combinedSignal.reason) {
         const cancelCode: ErrorCode | "cancelled" = replyOverflowed
           ? "protocol_error"
           : timedOut
@@ -1518,7 +1442,11 @@ export class AcpRunner {
 
       const classified = classifyError(
         err instanceof RpcError ? { code: err.code, message: err.message } : null,
-        conn ? conn.getStderrSince(stderrOffset) : "",
+        // The stderr ring is shared by all sessions on the child: trust it only for a
+        // transport failure or when no other caller overlapped this run.
+        conn && (!(err instanceof RpcError) || (joinedAlone && conn.callersJoined === joinSeq))
+          ? conn.getStderrSince(stderrOffset)
+          : "",
         currentPhase,
       );
 

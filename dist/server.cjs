@@ -36659,6 +36659,34 @@ var import_node_child_process = require("node:child_process");
 var import_node_fs = __toESM(require("node:fs"), 1);
 var import_node_path2 = __toESM(require("node:path"), 1);
 
+// package.json
+var package_default = {
+  name: "agy-subagent",
+  version: "0.2.4",
+  private: true,
+  type: "module",
+  engines: {
+    node: ">=20"
+  },
+  scripts: {
+    typecheck: "tsc --noEmit",
+    build: "esbuild src/server.ts --bundle --platform=node --format=cjs --target=node20 --outfile=dist/server.cjs",
+    pretest: "npm run build",
+    test: "tsx --test tests/routing.test.ts tests/e2e.test.ts tests/child-env.test.ts tests/sandbox-wrap.test.ts tests/tool-errors.test.ts",
+    ci: "npm run typecheck && npm test"
+  },
+  dependencies: {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    zod: "^4.6.7"
+  },
+  devDependencies: {
+    "@types/node": "^20.0.0",
+    esbuild: "^0.28.2",
+    tsx: "^4.23.15",
+    typescript: "^7.0.2"
+  }
+};
+
 // src/routing.ts
 var import_node_path = __toESM(require("node:path"), 1);
 var ERROR_HINTS = {
@@ -36701,6 +36729,15 @@ function parseJsonReply(text) {
     return void 0;
   }
 }
+function checkJsonReply(text, validate2) {
+  const value = parseJsonReply(text);
+  const check2 = value === void 0 ? void 0 : validate2(value);
+  if (check2?.valid) return { ok: true, value };
+  return {
+    ok: false,
+    message: `${check2 ? check2.errorMessage : "reply is not JSON"}; reply starts: ${text.slice(0, 200)}`
+  };
+}
 var VALID_TASK_TYPES = /* @__PURE__ */ new Set(["search", "review", "code"]);
 var VALID_THOUGHT_LEVELS = /* @__PURE__ */ new Set(["low", "medium", "high", "xhigh"]);
 var MAX_TIMEOUT_MS = 2147483647;
@@ -36710,19 +36747,15 @@ var ALIAS_MAP = {
   carbon: ["gemini-4-carbon"],
   orchestrator: ["gemini-pro-orchestrator-neon", "gemini-pro-orchestrator"]
 };
-var TASK_TYPE_LADDERS = {
-  search: {
-    models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
-    defaultThoughtLevel: "medium"
-  },
-  review: {
-    models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
-    defaultThoughtLevel: "high"
-  },
-  code: {
-    models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
-    defaultThoughtLevel: "medium"
-  }
+var MODEL_LADDER = [
+  "gemini-4-hydrogen",
+  "gemini-4-neon",
+  "gemini-4-carbon"
+];
+var DEFAULT_THOUGHT = {
+  search: "medium",
+  review: "high",
+  code: "medium"
 };
 var RE_UNAUTHENTICATED = /\bUNAUTHENTICATED\b|\bnot authenticated\b|\blogin required\b/i;
 var RE_QUOTA_EXHAUSTED = /\bRESOURCE_EXHAUSTED\b|\bHTTP\s*429\b|\bquota exceeded\b/i;
@@ -36797,15 +36830,14 @@ function validateRequest(raw) {
   if (obj.skill !== void 0 && (typeof obj.skill !== "string" || !SKILL_NAME.test(obj.skill))) {
     return invalidError("skill must match [A-Za-z0-9_.:-], 1-100 characters, when set.");
   }
-  let jsonSchema;
-  let jsonValidator;
+  let json2;
   if (obj.json_schema !== void 0) {
     if (typeof obj.json_schema !== "object" || obj.json_schema === null || Array.isArray(obj.json_schema)) {
       return invalidError("json_schema must be an object when set.");
     }
-    jsonSchema = obj.json_schema;
+    const schema = obj.json_schema;
     try {
-      jsonValidator = new AjvJsonSchemaValidator().getValidator(jsonSchema);
+      json2 = { schema, validate: new AjvJsonSchemaValidator().getValidator(schema) };
     } catch (e) {
       return invalidError(
         `json_schema is not a valid JSON Schema: ${e.message}`
@@ -36837,8 +36869,7 @@ function validateRequest(raw) {
       timeoutMs,
       digest: obj.digest ?? false,
       skill: obj.skill,
-      jsonSchema,
-      jsonValidator
+      json: json2
     }
   };
 }
@@ -36880,15 +36911,19 @@ function autofsTopLevelMounts(mountinfo) {
   }
   return [...out];
 }
+var isUnder = (p, m) => p === m || p.startsWith(`${m}/`);
+var hidesCwd = (hidden, cwd) => hidden.some((m) => isUnder(cwd, m));
 function resolveAcpCmd(raw, readMountinfo2, canWrap2, keep) {
   const parsed = parseAcpCmd(raw);
-  if (!parsed.ok || !isDefaultCmd(raw)) return parsed;
+  if (!parsed.ok) return parsed;
+  if (!isDefaultCmd(raw)) return { ...parsed, hidden: [] };
   const mounts = autofsTopLevelMounts(readMountinfo2()).filter(
-    (m) => !keep.some((k) => k === m || k.startsWith(`${m}/`))
+    (m) => !keep.some((k) => isUnder(k, m))
   );
-  if (mounts.length === 0 || !canWrap2()) return parsed;
+  if (mounts.length === 0 || !canWrap2()) return { ...parsed, hidden: [] };
   return {
     ok: true,
+    hidden: mounts,
     cmd: [
       "bwrap",
       "--bind",
@@ -36939,6 +36974,17 @@ var KNOWN_CAUSES = [
 function warningsFor(errors) {
   return KNOWN_CAUSES.filter(([re]) => errors.some((e) => re.test(e.error))).map(([, msg]) => msg);
 }
+var DENY_EXEC_NOT_ENFORCED = "deny_exec was not enforced: agy ran a command without asking. agy skips permission requests when toolPermission is always-proceed; set request-review or strict in agy's settings.json, or wrap the child with a read-only sandbox via AGY_SUBAGENT_ACP_CMD.";
+function turnReport(turn, verbose) {
+  const report = {};
+  if (verbose) report.tool_calls = Array.from(turn.toolCalls);
+  const toolErrors = summarizeToolErrors(turn.toolErrors);
+  const warnings = warningsFor(toolErrors);
+  if (turn.denyExec && turn.ranUnaskedExec) warnings.push(DENY_EXEC_NOT_ENFORCED);
+  if (toolErrors.length > 0) report.tool_errors = toolErrors;
+  if (warnings.length > 0) report.warnings = warnings;
+  return report;
+}
 function parseCancelGraceMs(raw) {
   if (raw === void 0 || raw.trim().length === 0) return 5e3;
   const n = Number(raw);
@@ -36987,8 +37033,7 @@ function resolveModel(opts) {
     }
     return { ok: true, model: opts.requestedModel };
   }
-  const ladder = TASK_TYPE_LADDERS[opts.taskType].models;
-  for (const candidate of ladder) {
+  for (const candidate of MODEL_LADDER) {
     if (liveSet.has(candidate)) {
       return { ok: true, model: candidate };
     }
@@ -37014,7 +37059,7 @@ function resolveThoughtLevel(opts) {
   if (!supportedSet || supportedSet.size === 0) {
     return { ok: true, thoughtLevel: null };
   }
-  const taskDefault = opts.taskType ? TASK_TYPE_LADDERS[opts.taskType].defaultThoughtLevel : null;
+  const taskDefault = opts.taskType ? DEFAULT_THOUGHT[opts.taskType] : null;
   let candidates;
   if (opts.mode === "turn1") {
     candidates = [taskDefault, opts.liveCurrentThoughtLevel];
@@ -37088,7 +37133,7 @@ function classifyError(rpcError, stderrSlice, phase) {
       evictSession: false
     };
   }
-  if (phase === "session_load" && (rpcCode === -32002 || RE_NOT_FOUND.test(rpcMsg) || RE_NOT_FOUND.test(stderrSlice))) {
+  if (phase === "session_load" && (rpcCode === -32002 || RE_NOT_FOUND.test(rpcMsg))) {
     return {
       error_code: "invalid_request",
       message: rpcMsg || "Session not found.",
@@ -37110,6 +37155,7 @@ var MAX_REPLY_BYTES = 4 * 1024 * 1024;
 var MAX_STDERR_BYTES = 8 * 1024;
 var MAX_TOOL_CALLS = 1e3;
 var CLOSING_WAIT_MS = 3e3;
+var isExecLike = (kind) => kind === "execute" || kind === void 0;
 function readMountinfo() {
   try {
     return import_node_fs.default.readFileSync("/proc/self/mountinfo", "utf8");
@@ -37142,30 +37188,8 @@ var RpcError = class extends Error {
   }
 };
 var ChildConn = class {
-  child;
-  pid;
-  readyPromise;
-  closedPromise;
-  activeCount = 0;
-  retired = false;
-  closing = false;
-  liveModels = [];
-  supportsSystemPromptAppend = false;
-  nextRpcId = 1;
-  pending = /* @__PURE__ */ new Map();
-  activeTurns = /* @__PURE__ */ new Map();
-  replayingSessions = /* @__PURE__ */ new Set();
-  onProtocolFatal;
-  onUnexpectedExit;
-  lineChunks = [];
-  lineBytes = 0;
-  stderrChunks = [];
-  stderrRingBytes = 0;
-  stderrTotalBytes = 0;
-  killTimer = null;
-  resolveClosed;
-  closedSettled = false;
-  constructor(cmd, onProtocolFatal, onUnexpectedExit) {
+  constructor(cmd, hidden, onProtocolFatal, onUnexpectedExit) {
+    this.hidden = hidden;
     this.onProtocolFatal = onProtocolFatal;
     this.onUnexpectedExit = onUnexpectedExit;
     this.closedPromise = new Promise((resolve) => {
@@ -37234,14 +37258,9 @@ var ChildConn = class {
             fs: { readTextFile: false, writeTextFile: false },
             terminal: false
           },
-          clientInfo: { name: "agy-subagent", version: "0.2.4" }
+          clientInfo: { name: "agy-subagent", version: package_default.version }
         }).then((res) => {
-          const initRes = res;
-          const agentCaps = initRes?.agentCapabilities;
-          const meta3 = agentCaps?._meta;
-          const antigravity = meta3?.antigravity;
-          const sysPrompt = antigravity?.systemPrompt;
-          this.supportsSystemPromptAppend = sysPrompt?.append === true;
+          this.supportsSystemPromptAppend = res?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append === true;
           resolve();
         }).catch(reject);
       });
@@ -37249,6 +37268,31 @@ var ChildConn = class {
     this.readyPromise.catch(() => {
     });
   }
+  hidden;
+  child;
+  pid;
+  readyPromise;
+  closedPromise;
+  activeCount = 0;
+  callersJoined = 0;
+  retired = false;
+  closing = false;
+  liveModels = [];
+  supportsSystemPromptAppend = false;
+  nextRpcId = 1;
+  pending = /* @__PURE__ */ new Map();
+  activeTurns = /* @__PURE__ */ new Map();
+  replayingSessions = /* @__PURE__ */ new Set();
+  onProtocolFatal;
+  onUnexpectedExit;
+  lineChunks = [];
+  lineBytes = 0;
+  stderrChunks = [];
+  stderrRingBytes = 0;
+  stderrTotalBytes = 0;
+  killTimer = null;
+  resolveClosed;
+  closedSettled = false;
   getStderrOffset() {
     return this.stderrTotalBytes;
   }
@@ -37257,9 +37301,6 @@ var ChildConn = class {
     const ringStart = this.stderrTotalBytes - all.length;
     const sliceStart = Math.max(0, offset - ringStart);
     return all.subarray(sliceStart).toString("utf8");
-  }
-  getStderrTail() {
-    return Buffer.concat(this.stderrChunks).toString("utf8");
   }
   appendStderr(chunk) {
     this.stderrTotalBytes += chunk.length;
@@ -37399,19 +37440,23 @@ var ChildConn = class {
         if (typeof update.kind === "string") existing.kind = update.kind;
         if (typeof update.title === "string") existing.title = update.title;
         if (typeof update.status === "string") existing.status = update.status;
-      } else if (turn.toolCallsMap.size < MAX_TOOL_CALLS) {
-        const entry = {};
-        if (typeof update.kind === "string") entry.kind = update.kind;
-        if (typeof update.title === "string") entry.title = update.title;
-        if (typeof update.status === "string") entry.status = update.status;
-        if (toolCallId) {
+      } else {
+        const store = toolCallId !== "" && turn.toolCallsMap.size < MAX_TOOL_CALLS;
+        if (store) {
+          const entry = {};
+          if (typeof update.kind === "string") entry.kind = update.kind;
+          if (typeof update.title === "string") entry.title = update.title;
+          if (typeof update.status === "string") entry.status = update.status;
           turn.toolCallsMap.set(toolCallId, entry);
         }
-        turn.toolCallsCount += 1;
-      } else if (kind === "tool_call") {
-        turn.toolCallsCount += 1;
+        if (store || kind === "tool_call") turn.toolCallsCount += 1;
       }
-      if (toolCallId && typeof update.name === "string") turn.toolNames.set(toolCallId, update.name);
+      const effStatus = typeof update.status === "string" ? update.status : existing?.status;
+      const effKind = typeof update.kind === "string" ? update.kind : existing?.kind;
+      if ((effStatus === "completed" || effStatus === "failed") && isExecLike(effKind) && !turn.askedToolCallIds.has(toolCallId)) {
+        turn.ranUnaskedExec = true;
+      }
+      if (turn.toolCallsMap.has(toolCallId) && typeof update.name === "string") turn.toolNames.set(toolCallId, update.name);
       const failure2 = toolFailure(update, turn.toolNames.get(toolCallId) ?? existing?.kind);
       if (failure2 && toolCallId && turn.toolErrorsMap.size < MAX_TOOL_CALLS) {
         turn.toolErrorsMap.set(toolCallId, failure2);
@@ -37447,7 +37492,7 @@ var ChildConn = class {
     const trackedKind = toolCallId ? turn.toolCallsMap.get(toolCallId)?.kind : void 0;
     const kind = typeof toolCall?.kind === "string" ? toolCall.kind : trackedKind;
     const options = Array.isArray(p.options) ? p.options : [];
-    if (turn.denyExec && (kind === "execute" || kind === void 0)) {
+    if (turn.denyExec && isExecLike(kind)) {
       const rejectOnce = options.find((o) => o?.kind === "reject_once");
       if (typeof rejectOnce?.optionId === "string") {
         return { outcome: "selected", optionId: rejectOnce.optionId };
@@ -37578,7 +37623,7 @@ var AcpRunner = class {
     } catch {
     }
   }
-  makeError(error_code, message, session_id, usage, startTime) {
+  makeError(error_code, message, session_id, usage, startTime, report = {}) {
     return {
       ok: false,
       error: {
@@ -37587,7 +37632,8 @@ var AcpRunner = class {
         hint: ERROR_HINTS[error_code],
         session_id,
         usage,
-        duration_ms: Date.now() - startTime
+        duration_ms: Date.now() - startTime,
+        ...report
       }
     };
   }
@@ -37595,12 +37641,15 @@ var AcpRunner = class {
     if (!sessionId) return null;
     return this.sessions.has(sessionId) ? sessionId : null;
   }
-  acquireChild(cmd) {
-    if (this.activeChild && !this.activeChild.closing && !this.activeChild.retired) {
-      return this.activeChild;
+  acquireChild(cmd, hidden, cwd) {
+    const active = this.activeChild;
+    if (active && !active.closing && !active.retired) {
+      if (!hidesCwd(active.hidden, cwd)) return active;
+      this.retireOrKill(active, 0);
     }
     const conn = new ChildConn(
       cmd,
+      hidden,
       (c) => {
         this.retireConn(c);
         this.logEvent("kill", { pid: c.pid ?? null, error_code: "protocol_error" });
@@ -37642,42 +37691,42 @@ var AcpRunner = class {
       conn.kill(0);
     }
   }
-  async applySessionConfig(opts) {
-    let liveCurrentThought = opts.liveCurrentThoughtLevel;
-    let supportedThoughtLevels = opts.supportedThoughtLevels;
+  async applySessionConfig(conn, sessionId, live, target, raceWithAbort, cachedRecord) {
+    let liveCurrentThought = live.currentThoughtLevel;
+    let supportedThoughtLevels = live.supportedThoughtLevels;
     let modelSwitched = false;
-    if (opts.targetModel !== opts.currentModel) {
-      const setModelRes = await opts.raceWithAbort(
-        opts.conn.request("session/set_config_option", {
-          sessionId: opts.sessionId,
+    if (target.model !== live.currentModel) {
+      const setModelRes = await raceWithAbort(
+        conn.request("session/set_config_option", {
+          sessionId,
           configId: "model",
-          value: opts.targetModel
+          value: target.model
         })
       );
       modelSwitched = true;
       const updated = parseConfigInfo(setModelRes);
-      if (updated.liveModels.length > 0) opts.conn.liveModels = updated.liveModels;
+      if (updated.liveModels.length > 0) conn.liveModels = updated.liveModels;
       supportedThoughtLevels = updated.supportedThoughtLevels;
       liveCurrentThought = updated.currentThoughtLevel;
     }
     const thoughtRes = resolveThoughtLevel({
-      mode: opts.thoughtMode,
-      requestedThoughtLevel: opts.requestedThoughtLevel,
-      taskType: opts.effectiveTaskType,
-      sessionThoughtLevel: opts.sessionThoughtLevel,
+      mode: target.thoughtMode,
+      requestedThoughtLevel: target.requestedThoughtLevel,
+      taskType: target.taskType,
+      sessionThoughtLevel: cachedRecord?.thoughtLevel ?? null,
       liveCurrentThoughtLevel: liveCurrentThought,
       supportedThoughtLevels
     });
     if (!thoughtRes.ok) {
-      if (modelSwitched && opts.cachedRecord) opts.cachedRecord.conn = null;
+      if (modelSwitched && cachedRecord) cachedRecord.conn = null;
       return thoughtRes;
     }
     const targetThoughtLevel = thoughtRes.thoughtLevel;
     if (targetThoughtLevel !== null && targetThoughtLevel !== liveCurrentThought) {
       try {
-        const setThoughtRes = await opts.raceWithAbort(
-          opts.conn.request("session/set_config_option", {
-            sessionId: opts.sessionId,
+        const setThoughtRes = await raceWithAbort(
+          conn.request("session/set_config_option", {
+            sessionId,
             configId: "thought_level",
             value: targetThoughtLevel
           })
@@ -37687,7 +37736,7 @@ var AcpRunner = class {
           supportedThoughtLevels = updated.supportedThoughtLevels;
         }
       } catch (err) {
-        if (modelSwitched && opts.cachedRecord) opts.cachedRecord.conn = null;
+        if (modelSwitched && cachedRecord) cachedRecord.conn = null;
         throw err;
       }
     }
@@ -37713,11 +37762,13 @@ var AcpRunner = class {
       return { ok: false, error: { ...validated.error, duration_ms: Date.now() - startTime } };
     }
     const req = validated.value;
+    const cached2 = req.sessionId ? this.sessions.get(req.sessionId) : void 0;
+    const cwd = cached2?.cwd ?? req.cwdNormalized;
     const cmdParsed = resolveAcpCmd(
       readSetting("ACP_CMD"),
       readMountinfo,
       canWrap,
-      [req.cwdNormalized, process.env.HOME ?? ""]
+      [cwd, process.env.HOME ?? "", ...[...this.sessions.values()].map((s) => s.cwd)]
     );
     if (!cmdParsed.ok) {
       return this.makeError(
@@ -37728,7 +37779,6 @@ var AcpRunner = class {
         startTime
       );
     }
-    const cached2 = req.sessionId ? this.sessions.get(req.sessionId) : void 0;
     if (cached2 && req.cwdExplicit !== void 0 && req.cwdExplicit !== cached2.cwd) {
       return this.makeError(
         "invalid_request",
@@ -37763,11 +37813,9 @@ var AcpRunner = class {
     if (opts.signal) signals.push(opts.signal);
     const combinedSignal = AbortSignal.any(signals);
     const raceWithAbort = async (promise2) => {
-      if (combinedSignal.aborted) {
-        throw new Error("__ABORTED__");
-      }
+      if (combinedSignal.aborted) throw combinedSignal.reason;
       return new Promise((resolve, reject) => {
-        const onAbort = () => reject(new Error("__ABORTED__"));
+        const onAbort = () => reject(combinedSignal.reason);
         combinedSignal.addEventListener("abort", onAbort, { once: true });
         promise2.then(
           (v) => {
@@ -37787,6 +37835,8 @@ var AcpRunner = class {
     let callerRegistered = false;
     let waitingOnPreReadyAbort = false;
     let stderrOffset = 0;
+    let joinedAlone = false;
+    let joinSeq = 0;
     let turnState = null;
     let promptInFlight = false;
     let currentPhase = "session_setup";
@@ -37799,19 +37849,25 @@ var AcpRunner = class {
     try {
       if (cached2?.conn && cached2.conn.closing) {
         waitingOnPreReadyAbort = true;
-        await raceWithAbort(
+        const closed = await raceWithAbort(
           Promise.race([
-            cached2.conn.closedPromise,
-            new Promise((_, reject) => {
-              const t = setTimeout(
-                () => reject(new Error("__CLOSING_WAIT_TIMEOUT__")),
-                CLOSING_WAIT_MS
-              );
+            cached2.conn.closedPromise.then(() => true),
+            new Promise((resolve) => {
+              const t = setTimeout(() => resolve(false), CLOSING_WAIT_MS);
               t.unref();
             })
           ])
         );
         waitingOnPreReadyAbort = false;
+        if (!closed) {
+          return this.makeError(
+            "protocol_error",
+            "Previous ACP child did not close in time.",
+            this.getSessionIdForError(claimedSessionId),
+            null,
+            startTime
+          );
+        }
       }
       if (this.shuttingDown) {
         return this.makeError(
@@ -37822,17 +37878,17 @@ var AcpRunner = class {
           startTime
         );
       }
-      conn = this.acquireChild(cmdParsed.cmd);
+      conn = this.acquireChild(cmdParsed.cmd, cmdParsed.hidden, cwd);
+      joinedAlone = conn.activeCount === 0;
       conn.activeCount += 1;
+      joinSeq = ++conn.callersJoined;
       callerRegistered = true;
       stderrOffset = conn.getStderrOffset();
       waitingOnPreReadyAbort = true;
       try {
         await raceWithAbort(conn.readyPromise);
       } catch (err) {
-        if (err.message === "__ABORTED__") {
-          throw err;
-        }
+        if (combinedSignal.aborted && err === combinedSignal.reason) throw err;
         const spawnErr = err;
         if (spawnErr.code === "ENOENT") {
           return this.makeError(
@@ -37876,9 +37932,10 @@ var AcpRunner = class {
       }
       let sessionId;
       let effectiveTaskType;
-      let targetModel;
-      let targetThoughtLevel;
-      let supportedThoughtLevels;
+      let live;
+      let modelPick;
+      let thoughtMode;
+      let errSid;
       let turnPrompt = req.prompt;
       if (!req.sessionId) {
         effectiveTaskType = req.effectiveTaskTypeDefault;
@@ -37913,94 +37970,21 @@ var AcpRunner = class {
         this.activeSessions.add(sessionId);
         const info = parseConfigInfo(newRes);
         conn.liveModels = info.liveModels;
-        const modelRes = resolveModel({
-          requestedModel: req.model,
-          taskType: effectiveTaskType,
-          liveModels: conn.liveModels,
-          currentModel: info.currentModel
-        });
-        if (!modelRes.ok) {
-          return this.makeError(
-            modelRes.error_code,
-            modelRes.message,
-            null,
-            null,
-            startTime
-          );
-        }
-        targetModel = modelRes.model;
-        const cfgRes = await this.applySessionConfig({
-          conn,
-          sessionId,
-          targetModel,
-          currentModel: info.currentModel,
-          thoughtMode: "turn1",
-          requestedThoughtLevel: req.thoughtLevel,
-          effectiveTaskType,
-          sessionThoughtLevel: null,
-          liveCurrentThoughtLevel: info.currentThoughtLevel,
-          supportedThoughtLevels: info.supportedThoughtLevels,
-          raceWithAbort
-        });
-        if (!cfgRes.ok) {
-          return this.makeError(
-            cfgRes.error_code,
-            cfgRes.message,
-            null,
-            null,
-            startTime
-          );
-        }
-        targetThoughtLevel = cfgRes.thoughtLevel;
-        supportedThoughtLevels = cfgRes.supportedThoughtLevels;
+        live = info;
+        modelPick = { requested: req.model };
+        thoughtMode = "turn1";
+        errSid = null;
       } else if (cached2 && cached2.conn === conn) {
         sessionId = req.sessionId;
         effectiveTaskType = req.taskTypeExplicit ?? cached2.taskType;
-        if (req.model !== void 0) {
-          const modelRes = resolveModel({
-            requestedModel: req.model,
-            taskType: effectiveTaskType ?? "code",
-            liveModels: conn.liveModels,
-            currentModel: cached2.model
-          });
-          if (!modelRes.ok) {
-            return this.makeError(
-              modelRes.error_code,
-              modelRes.message,
-              sessionId,
-              null,
-              startTime
-            );
-          }
-          targetModel = modelRes.model;
-        } else {
-          targetModel = cached2.model;
-        }
-        const cfgRes = await this.applySessionConfig({
-          conn,
-          sessionId,
-          targetModel,
+        live = {
           currentModel: cached2.model,
-          thoughtMode: "cached_followup",
-          requestedThoughtLevel: req.thoughtLevel,
-          effectiveTaskType,
-          sessionThoughtLevel: cached2.thoughtLevel,
-          liveCurrentThoughtLevel: cached2.thoughtLevel,
-          supportedThoughtLevels: cached2.supportedThoughtLevels,
-          cachedRecord: cached2,
-          raceWithAbort
-        });
-        if (!cfgRes.ok) {
-          return this.makeError(
-            cfgRes.error_code,
-            cfgRes.message,
-            sessionId,
-            null,
-            startTime
-          );
-        }
-        targetThoughtLevel = cfgRes.thoughtLevel;
-        supportedThoughtLevels = cfgRes.supportedThoughtLevels;
+          currentThoughtLevel: cached2.thoughtLevel,
+          supportedThoughtLevels: cached2.supportedThoughtLevels
+        };
+        modelPick = req.model !== void 0 ? { requested: req.model } : { direct: cached2.model };
+        thoughtMode = "cached_followup";
+        errSid = sessionId;
       } else {
         sessionId = req.sessionId;
         effectiveTaskType = cached2 ? req.taskTypeExplicit ?? cached2.taskType : req.taskTypeExplicit ?? null;
@@ -38022,63 +38006,53 @@ var AcpRunner = class {
         currentPhase = "session_setup";
         const info = parseConfigInfo(loadRes);
         conn.liveModels = info.liveModels;
+        errSid = this.getSessionIdForError(sessionId);
         const desiredModel = req.model ?? cached2?.model;
-        const currentModel = info.currentModel;
         if (desiredModel !== void 0) {
-          const modelRes = resolveModel({
-            requestedModel: desiredModel,
-            taskType: effectiveTaskType ?? "code",
-            liveModels: conn.liveModels,
-            currentModel
-          });
-          if (!modelRes.ok) {
-            return this.makeError(
-              modelRes.error_code,
-              modelRes.message,
-              this.getSessionIdForError(sessionId),
-              null,
-              startTime
-            );
-          }
-          targetModel = modelRes.model;
+          modelPick = { requested: desiredModel };
         } else {
+          const currentModel = info.currentModel;
           if (!currentModel || !isGeminiModel(currentModel)) {
             return this.makeError(
               "model_not_found",
               `Loaded session model "${currentModel ?? "unknown"}" is not a Gemini model.`,
-              this.getSessionIdForError(sessionId),
+              errSid,
               null,
               startTime
             );
           }
-          targetModel = currentModel;
+          modelPick = { direct: currentModel };
         }
-        const cfgRes = await this.applySessionConfig({
-          conn,
-          sessionId,
-          targetModel,
-          currentModel,
-          thoughtMode: cached2 ? "cached_followup" : "cold_load",
-          requestedThoughtLevel: req.thoughtLevel,
-          effectiveTaskType,
-          sessionThoughtLevel: cached2?.thoughtLevel ?? null,
-          liveCurrentThoughtLevel: info.currentThoughtLevel,
-          supportedThoughtLevels: info.supportedThoughtLevels,
-          cachedRecord: cached2,
-          raceWithAbort
-        });
-        if (!cfgRes.ok) {
-          return this.makeError(
-            cfgRes.error_code,
-            cfgRes.message,
-            this.getSessionIdForError(sessionId),
-            null,
-            startTime
-          );
-        }
-        targetThoughtLevel = cfgRes.thoughtLevel;
-        supportedThoughtLevels = cfgRes.supportedThoughtLevels;
+        live = info;
+        thoughtMode = cached2 ? "cached_followup" : "cold_load";
       }
+      const modelRes = modelPick.direct !== void 0 ? { ok: true, model: modelPick.direct } : resolveModel({
+        requestedModel: modelPick.requested,
+        liveModels: conn.liveModels,
+        currentModel: live.currentModel
+      });
+      if (!modelRes.ok) {
+        return this.makeError(modelRes.error_code, modelRes.message, errSid, null, startTime);
+      }
+      const targetModel = modelRes.model;
+      const cfgRes = await this.applySessionConfig(
+        conn,
+        sessionId,
+        live,
+        {
+          model: targetModel,
+          thoughtMode,
+          requestedThoughtLevel: req.thoughtLevel,
+          taskType: effectiveTaskType
+        },
+        raceWithAbort,
+        cached2
+      );
+      if (!cfgRes.ok) {
+        return this.makeError(cfgRes.error_code, cfgRes.message, errSid, null, startTime);
+      }
+      const targetThoughtLevel = cfgRes.thoughtLevel;
+      const supportedThoughtLevels = cfgRes.supportedThoughtLevels;
       this.sessions.set(sessionId, {
         cwd: cached2?.cwd ?? req.cwdNormalized,
         taskType: effectiveTaskType,
@@ -38101,6 +38075,7 @@ var AcpRunner = class {
         responseBytes: 0,
         toolCallsMap: /* @__PURE__ */ new Map(),
         askedToolCallIds: /* @__PURE__ */ new Set(),
+        ranUnaskedExec: false,
         toolErrorsMap: /* @__PURE__ */ new Map(),
         toolNames: /* @__PURE__ */ new Map(),
         toolCallsCount: 0,
@@ -38131,7 +38106,7 @@ var AcpRunner = class {
                 resolveSkill(req.skill, readSetting("REVIEW_SKILL"), effectiveTaskType)
               ),
               req.digest,
-              req.jsonSchema
+              req.json?.schema
             )
           }
         ]
@@ -38141,68 +38116,43 @@ var AcpRunner = class {
       const promptObj = promptRes && typeof promptRes === "object" ? promptRes : {};
       const stopReason = typeof promptObj.stopReason === "string" ? promptObj.stopReason : "end_turn";
       const usage = (promptObj.usage && typeof promptObj.usage === "object" ? promptObj.usage : null) ?? turnState.lastUsageUpdate;
+      const response = turnState.responseChunks.join("");
+      const report = turnReport(
+        {
+          denyExec: turnState.denyExec,
+          ranUnaskedExec: turnState.ranUnaskedExec,
+          toolCalls: turnState.toolCallsMap.values(),
+          toolErrors: turnState.toolErrorsMap.values()
+        },
+        req.verbose
+      );
+      const check2 = req.json ? checkJsonReply(response, req.json.validate) : null;
+      const duration_ms = Date.now() - startTime;
+      this.logEvent("turn_end", {
+        session_id: sessionId,
+        pid: conn.pid ?? null,
+        duration_ms,
+        error_code: check2 && !check2.ok ? "schema_mismatch" : null
+      });
+      if (check2 && !check2.ok) {
+        return this.makeError("schema_mismatch", check2.message, sessionId, usage, startTime, report);
+      }
       const data = {
         session_id: sessionId,
         model: targetModel,
         thought_level: targetThoughtLevel,
-        response: turnState.responseChunks.join(""),
+        response,
         tool_calls_count: turnState.toolCallsCount,
+        ...report,
         usage,
-        duration_ms: Date.now() - startTime,
+        duration_ms,
         stop_reason: stopReason
       };
-      if (req.verbose) {
-        data.tool_calls = Array.from(turnState.toolCallsMap.values());
-      }
-      const toolErrors = summarizeToolErrors(turnState.toolErrorsMap.values());
-      if (toolErrors.length > 0) {
-        data.tool_errors = toolErrors;
-        const warnings = warningsFor(toolErrors);
-        if (warnings.length > 0) data.warnings = warnings;
-      }
-      const asked = turnState.askedToolCallIds;
-      if (turnState.denyExec && Array.from(turnState.toolCallsMap).some(
-        ([id, t]) => t.kind === "execute" && t.status === "completed" && !asked.has(id)
-      )) {
-        data.warnings = [
-          ...data.warnings ?? [],
-          "deny_exec was not enforced: agy ran a command without asking. agy skips permission requests when toolPermission is always-proceed; set request-review or strict in agy's settings.json, or wrap the child with a read-only sandbox via AGY_SUBAGENT_ACP_CMD."
-        ];
-      }
-      if (req.jsonValidator) {
-        const parsed = parseJsonReply(data.response);
-        const check2 = req.jsonValidator(parsed);
-        if (parsed === void 0 || !check2.valid) {
-          return this.makeError(
-            "schema_mismatch",
-            `${parsed === void 0 ? "reply is not JSON" : check2.errorMessage}; reply starts: ${data.response.slice(0, 200)}`,
-            sessionId,
-            usage,
-            startTime
-          );
-        }
-        data.structured_output = parsed;
-      }
-      this.logEvent("turn_end", {
-        session_id: sessionId,
-        pid: conn.pid ?? null,
-        duration_ms: data.duration_ms,
-        error_code: null
-      });
+      if (check2) data.structured_output = check2.value;
       return { ok: true, data };
     } catch (err) {
-      const msg = err.message;
       const sid = claimedSessionId ? this.getSessionIdForError(claimedSessionId) : null;
-      if (msg === "__CLOSING_WAIT_TIMEOUT__") {
-        return this.makeError(
-          "protocol_error",
-          "Previous ACP child did not close in time.",
-          sid,
-          null,
-          startTime
-        );
-      }
-      if (msg === "__ABORTED__") {
+      if (combinedSignal.aborted && err === combinedSignal.reason) {
         const cancelCode = replyOverflowed ? "protocol_error" : timedOut ? "timeout" : "cancelled";
         if (conn && turnState && promptInFlight) {
           turnState.cancelling = true;
@@ -38283,7 +38233,9 @@ var AcpRunner = class {
       }
       const classified = classifyError(
         err instanceof RpcError ? { code: err.code, message: err.message } : null,
-        conn ? conn.getStderrSince(stderrOffset) : "",
+        // The stderr ring is shared by all sessions on the child: trust it only for a
+        // transport failure or when no other caller overlapped this run.
+        conn && (!(err instanceof RpcError) || joinedAlone && conn.callersJoined === joinSeq) ? conn.getStderrSince(stderrOffset) : "",
         currentPhase
       );
       if (classified.evictSession && claimedSessionId) {
@@ -38349,7 +38301,7 @@ var AcpRunner = class {
 var runner = new AcpRunner();
 var server = new McpServer({
   name: "agy-subagent",
-  version: "0.2.4"
+  version: package_default.version
 });
 server.registerTool(
   "agy_run",
