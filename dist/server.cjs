@@ -36662,7 +36662,7 @@ var import_node_path2 = __toESM(require("node:path"), 1);
 // package.json
 var package_default = {
   name: "agy-subagent",
-  version: "0.2.4",
+  version: "0.2.5",
   private: true,
   type: "module",
   engines: {

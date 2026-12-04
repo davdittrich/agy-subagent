@@ -1,6 +1,6 @@
 {
   "name": "agy-subagent",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Run Google Antigravity (agy) Gemini 4 and Orchestrator models as warm, multi-turn Claude Code subagents behind one MCP tool (agy_run).",
   "author": {
     "name": "Dennis Alexis Valin Dittrich"
