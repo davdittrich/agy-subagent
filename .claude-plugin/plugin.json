@@ -5,6 +5,8 @@
   "author": {
     "name": "Dennis Alexis Valin Dittrich"
   },
+  "homepage": "https://github.com/davdittrich/agy-subagent",
+  "repository": "https://github.com/davdittrich/agy-subagent",
   "license": "MIT",
   "keywords": [
     "antigravity",

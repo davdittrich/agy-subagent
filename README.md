@@ -27,6 +27,26 @@ claude plugin install agy-subagent@agy-subagent
 The repository ships a committed CommonJS bundle (`dist/server.cjs`), so
 installation needs no `npm install` or local build.
 
+## Quick look
+
+One `agy_run` call with `task_type: "search"` (abridged from a real run on
+0.2.5; the `session_id` is shortened and the citation link is cut):
+
+```json
+{
+  "session_id": "a934fa00-…",
+  "model": "gemini-4-hydrogen",
+  "thought_level": "medium",
+  "response": "The Agent Client Protocol (ACP) is an open JSON-RPC 2.0 standard that connects code editors to AI coding agents ([agentclientprotocol.com](…)).",
+  "tool_calls_count": 1,
+  "duration_ms": 12943,
+  "stop_reason": "end_turn"
+}
+```
+
+Pass the same `session_id` on the next call to continue the conversation
+with the prompt cache still warm.
+
 ## Architecture
 
 Three TypeScript modules separate routing rules, subprocess lifecycle,
