@@ -36662,7 +36662,7 @@ var import_node_path2 = __toESM(require("node:path"), 1);
 // package.json
 var package_default = {
   name: "agy-subagent",
-  version: "0.2.5",
+  version: "0.2.6",
   private: true,
   type: "module",
   engines: {
@@ -36975,12 +36975,19 @@ function warningsFor(errors) {
   return KNOWN_CAUSES.filter(([re]) => errors.some((e) => re.test(e.error))).map(([, msg]) => msg);
 }
 var DENY_EXEC_NOT_ENFORCED = "deny_exec was not enforced: agy ran a command without asking. agy skips permission requests when toolPermission is always-proceed; set request-review or strict in agy's settings.json, or wrap the child with a read-only sandbox via AGY_SUBAGENT_ACP_CMD.";
+function refusalWarning(names) {
+  const shown = names.slice(0, 10).map((n) => n.slice(0, 100)).join(", ");
+  const more = names.length > 10 ? ` +${names.length - 10} more` : "";
+  return `Refused a permission request for: ${shown}${more}. agy may have skipped that call.`;
+}
 function turnReport(turn, verbose) {
   const report = {};
   if (verbose) report.tool_calls = Array.from(turn.toolCalls);
   const toolErrors = summarizeToolErrors(turn.toolErrors);
   const warnings = warningsFor(toolErrors);
   if (turn.denyExec && turn.ranUnaskedExec) warnings.push(DENY_EXEC_NOT_ENFORCED);
+  const refused = Array.from(turn.refused ?? []);
+  if (refused.length > 0) warnings.push(refusalWarning(refused));
   if (toolErrors.length > 0) report.tool_errors = toolErrors;
   if (warnings.length > 0) report.warnings = warnings;
   return report;
@@ -37492,7 +37499,9 @@ var ChildConn = class {
     const trackedKind = toolCallId ? turn.toolCallsMap.get(toolCallId)?.kind : void 0;
     const kind = typeof toolCall?.kind === "string" ? toolCall.kind : trackedKind;
     const options = Array.isArray(p.options) ? p.options : [];
+    const refuse = () => turn.refused.add(turn.toolNames.get(toolCallId) ?? kind ?? "unknown");
     if (turn.denyExec && isExecLike(kind)) {
+      refuse();
       const rejectOnce = options.find((o) => o?.kind === "reject_once");
       if (typeof rejectOnce?.optionId === "string") {
         return { outcome: "selected", optionId: rejectOnce.optionId };
@@ -37509,6 +37518,7 @@ var ChildConn = class {
     if (typeof allowOnce?.optionId === "string") {
       return { outcome: "selected", optionId: allowOnce.optionId };
     }
+    refuse();
     return { outcome: "cancelled" };
   }
   request(method, params) {
@@ -37837,6 +37847,16 @@ var AcpRunner = class {
     let stderrOffset = 0;
     let joinedAlone = false;
     let joinSeq = 0;
+    const reportOf = (turn) => turnReport(
+      {
+        denyExec: turn.denyExec,
+        ranUnaskedExec: turn.ranUnaskedExec,
+        toolCalls: turn.toolCallsMap.values(),
+        toolErrors: turn.toolErrorsMap.values(),
+        refused: turn.refused
+      },
+      req.verbose
+    );
     let turnState = null;
     let promptInFlight = false;
     let currentPhase = "session_setup";
@@ -38078,6 +38098,7 @@ var AcpRunner = class {
         ranUnaskedExec: false,
         toolErrorsMap: /* @__PURE__ */ new Map(),
         toolNames: /* @__PURE__ */ new Map(),
+        refused: /* @__PURE__ */ new Set(),
         toolCallsCount: 0,
         lastUsageUpdate: null,
         onProgress: opts.onProgress,
@@ -38117,15 +38138,7 @@ var AcpRunner = class {
       const stopReason = typeof promptObj.stopReason === "string" ? promptObj.stopReason : "end_turn";
       const usage = (promptObj.usage && typeof promptObj.usage === "object" ? promptObj.usage : null) ?? turnState.lastUsageUpdate;
       const response = turnState.responseChunks.join("");
-      const report = turnReport(
-        {
-          denyExec: turnState.denyExec,
-          ranUnaskedExec: turnState.ranUnaskedExec,
-          toolCalls: turnState.toolCallsMap.values(),
-          toolErrors: turnState.toolErrorsMap.values()
-        },
-        req.verbose
-      );
+      const report = reportOf(turnState);
       const check2 = req.json ? checkJsonReply(response, req.json.validate) : null;
       const duration_ms = Date.now() - startTime;
       this.logEvent("turn_end", {
@@ -38220,7 +38233,8 @@ var AcpRunner = class {
           replyOverflowed ? "ACP response exceeded 4 MiB limit." : timedOut ? `agy_run timed out after ${req.timeoutMs} ms.` : "agy_run was cancelled by the client.",
           sid,
           timedOut && !replyOverflowed ? turnState?.lastUsageUpdate ?? null : null,
-          startTime
+          startTime,
+          turnState ? reportOf(turnState) : {}
         );
         const partialText = turnState?.responseChunks.join("") ?? "";
         if (timedOut && !replyOverflowed && partialText && !failed.ok) {
@@ -38253,7 +38267,8 @@ var AcpRunner = class {
         classified.message,
         finalSid,
         null,
-        startTime
+        startTime,
+        turnState ? reportOf(turnState) : {}
       );
     } finally {
       if (timeoutTimer) clearTimeout(timeoutTimer);

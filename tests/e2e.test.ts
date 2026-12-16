@@ -12,6 +12,7 @@ const repoRoot = path.resolve(__dirname, "..");
 const serverCjsPath = path.join(repoRoot, "dist", "server.cjs");
 const fakeAcpPath = path.join(repoRoot, "tests", "fake-acp.mjs");
 
+import { refusalWarning } from "../src/routing.js";
 async function withMcpClient<T>(
   extraEnv: Record<string, string>,
   fn: (client: Client) => Promise<T>,
@@ -470,6 +471,18 @@ describe("CUJ 3 & CUJ 4: Parallel sessions, overlap guard, cancellation, and tea
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("names a refused permission request in warnings, on success and on a timeout", async () => {
+    await withMcpClient({}, async (client) => {
+      const warned = async (args: { prompt: string; deny_exec?: boolean; timeout_ms?: number }) =>
+        JSON.stringify(parseToolJson(await client.callTool({ name: "agy_run", arguments: args })).warnings ?? []);
+      assert.match(await warned({ prompt: "[PERM_EXEC]", deny_exec: true }), /Refused a permission request for: execute\./);
+      assert.match(await warned({ prompt: "[PERM_EXEC] [SLOW:2000]", deny_exec: true, timeout_ms: 500 }), /for: execute\./);
+      assert.doesNotMatch(await warned({ prompt: "[PERM_EXEC]", deny_exec: false }), /Refused/);
+    });
+    const many = refusalWarning(Array.from({ length: 12 }, (_, i) => `${i}`.padEnd(300, "x")));
+    assert.ok(many.includes("+2 more") && many.length < 1100, many);
   });
 
   it("enforces timeout_ms with partial usage and 4 MiB line/reply overflow caps", async () => {

@@ -254,6 +254,8 @@ To reject `execute` permissions (`reject_once`, failing closed to `cancelled`):
 - Pass `deny_exec: true` per call to deny `execute` on any `task_type`, or
   `deny_exec: false` to override the environment variable.
 
+A turn with a refused request names it in `warnings`, on success and on error.
+
 `deny_exec` only works when agy asks for permission, that is, when agy's
 `toolPermission` setting is `request-review` or `strict`. With
 `always-proceed`, agy skips every permission request and runs commands

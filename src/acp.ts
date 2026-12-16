@@ -104,6 +104,7 @@ interface ActiveTurnState {
   ranUnaskedExec: boolean;
   toolErrorsMap: Map<string, { tool: string; error: string }>;
   toolNames: Map<string, string>;
+  refused: Set<string>;
   toolCallsCount: number;
   lastUsageUpdate: Record<string, unknown> | null;
   onProgress?: (info: ProgressInfo) => void;
@@ -515,7 +516,9 @@ class ChildConn {
       ? (p.options as Array<Record<string, unknown>>)
       : [];
 
+    const refuse = () => turn.refused.add(turn.toolNames.get(toolCallId) ?? kind ?? "unknown");
     if (turn.denyExec && isExecLike(kind)) {
+      refuse();
       const rejectOnce = options.find((o) => o?.kind === "reject_once");
       if (typeof rejectOnce?.optionId === "string") {
         return { outcome: "selected", optionId: rejectOnce.optionId };
@@ -533,6 +536,7 @@ class ChildConn {
     if (typeof allowOnce?.optionId === "string") {
       return { outcome: "selected", optionId: allowOnce.optionId };
     }
+    refuse();
     return { outcome: "cancelled" };
   }
 
@@ -981,6 +985,17 @@ export class AcpRunner {
     let stderrOffset = 0;
     let joinedAlone = false;
     let joinSeq = 0;
+    const reportOf = (turn: ActiveTurnState): TurnReport =>
+      turnReport(
+        {
+          denyExec: turn.denyExec,
+          ranUnaskedExec: turn.ranUnaskedExec,
+          toolCalls: turn.toolCallsMap.values(),
+          toolErrors: turn.toolErrorsMap.values(),
+          refused: turn.refused,
+        },
+        req.verbose,
+      );
     let turnState: ActiveTurnState | null = null;
     let promptInFlight = false;
     let currentPhase: "session_setup" | "session_load" | "prompt" = "session_setup";
@@ -1255,6 +1270,7 @@ export class AcpRunner {
         ranUnaskedExec: false,
         toolErrorsMap: new Map(),
         toolNames: new Map(),
+        refused: new Set(),
         toolCallsCount: 0,
         lastUsageUpdate: null,
         onProgress: opts.onProgress,
@@ -1306,15 +1322,7 @@ export class AcpRunner {
           : null) ?? turnState.lastUsageUpdate;
 
       const response = turnState.responseChunks.join("");
-      const report = turnReport(
-        {
-          denyExec: turnState.denyExec,
-          ranUnaskedExec: turnState.ranUnaskedExec,
-          toolCalls: turnState.toolCallsMap.values(),
-          toolErrors: turnState.toolErrorsMap.values(),
-        },
-        req.verbose,
-      );
+      const report = reportOf(turnState);
       const check = req.json ? checkJsonReply(response, req.json.validate) : null;
       const duration_ms = Date.now() - startTime;
 
@@ -1428,6 +1436,7 @@ export class AcpRunner {
           sid,
           timedOut && !replyOverflowed ? (turnState?.lastUsageUpdate ?? null) : null,
           startTime,
+          turnState ? reportOf(turnState) : {},
         );
         const partialText = turnState?.responseChunks.join("") ?? "";
         if (timedOut && !replyOverflowed && partialText && !failed.ok) {
@@ -1468,6 +1477,7 @@ export class AcpRunner {
         finalSid,
         null,
         startTime,
+        turnState ? reportOf(turnState) : {},
       );
     } finally {
       if (timeoutTimer) clearTimeout(timeoutTimer);

@@ -473,13 +473,21 @@ const DENY_EXEC_NOT_ENFORCED =
 
 export type TurnReport = Pick<AgyRunSuccess, "tool_calls" | "tool_errors" | "warnings">;
 
-/** Per-turn report shared by the success result and the schema_mismatch error. */
+// A refused permission request is otherwise invisible in the result. Names are tool identifiers or ACP kinds.
+export function refusalWarning(names: readonly string[]): string {
+  const shown = names.slice(0, 10).map((n) => n.slice(0, 100)).join(", ");
+  const more = names.length > 10 ? ` +${names.length - 10} more` : "";
+  return `Refused a permission request for: ${shown}${more}. agy may have skipped that call.`;
+}
+
+/** Per-turn report shared by the success result and the errors after a turn starts. */
 export function turnReport(
   turn: {
     denyExec: boolean;
     ranUnaskedExec: boolean;
     toolCalls: Iterable<ToolCallSummary>;
     toolErrors: Iterable<{ tool: string; error: string }>;
+    refused?: Iterable<string>;
   },
   verbose: boolean,
 ): TurnReport {
@@ -488,6 +496,8 @@ export function turnReport(
   const toolErrors = summarizeToolErrors(turn.toolErrors);
   const warnings = warningsFor(toolErrors);
   if (turn.denyExec && turn.ranUnaskedExec) warnings.push(DENY_EXEC_NOT_ENFORCED);
+  const refused = Array.from(turn.refused ?? []);
+  if (refused.length > 0) warnings.push(refusalWarning(refused));
   if (toolErrors.length > 0) report.tool_errors = toolErrors;
   if (warnings.length > 0) report.warnings = warnings;
   return report;
