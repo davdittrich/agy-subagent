@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -16,6 +17,7 @@ describe("ACP child environment", () => {
     for (const [k, v] of Object.entries(process.env)) {
       if (v !== undefined) env[k] = v;
     }
+    delete env.AGY_SUBAGENT_DEPTH;
     env.AGY_SUBAGENT_ACP_CMD = JSON.stringify([process.execPath, fakeAcpPath]);
     env.CLAUDE_PLUGIN_ROOT = "/plugin/root";
     env.CLAUDE_PLUGIN_DATA = "/plugin/data";
@@ -27,6 +29,7 @@ describe("ACP child environment", () => {
         command: process.execPath,
         args: [serverCjsPath],
         env,
+        cwd: os.tmpdir(),
         stderr: "pipe",
       }),
     );

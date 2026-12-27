@@ -662,7 +662,8 @@ export function readSetting(
   env: Record<string, string | undefined> = process.env,
 ): string | undefined {
   const cfg = env[`AGY_SUBAGENT_CFG_${name}`]?.trim();
-  if (cfg && cfg !== "inherit") {
+  // Codex, agy and Qwen Code pass the placeholder through unexpanded.
+  if (cfg && cfg !== "inherit" && !cfg.startsWith("${user_config.")) {
     return name === "DENY_READONLY_EXEC" ? (DENY_CHOICE[cfg] ?? cfg) : cfg;
   }
   return env[`AGY_SUBAGENT_${name}`];

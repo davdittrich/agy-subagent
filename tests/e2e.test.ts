@@ -22,6 +22,7 @@ async function withMcpClient<T>(
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined) env[k] = v;
   }
+  delete env.AGY_SUBAGENT_DEPTH;
   env.AGY_SUBAGENT_ACP_CMD = JSON.stringify([process.execPath, fakeAcpPath]);
   Object.assign(env, extraEnv);
 
@@ -29,6 +30,7 @@ async function withMcpClient<T>(
     command: process.execPath,
     args: [serverCjsPath],
     env,
+    cwd: os.tmpdir(),
     stderr: "pipe",
   });
   await client.connect(transport);

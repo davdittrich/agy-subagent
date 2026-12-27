@@ -19,6 +19,7 @@ Prefer native `Read`, `Grep`, or `WebSearch` for small local lookups.
 - Omit `session_id` for an independent task: agy starts with a fresh context.
   Pass it only to continue the same task: history and warm prompt caches carry
   over, and the history grows every turn.
+- Pass `cwd` with the absolute project root on a new session.
 - `agy_run` can edit workspace files, run sandboxed shell commands, and call
   external MCP tools.
 - Pass `deny_exec: true` (or set `AGY_SUBAGENT_DENY_READONLY_EXEC=1`) to reject

@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "agy-subagent": {
+      "command": "node",
+      "args": [
+        "./dist/server.cjs"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "AGY_SUBAGENT_DEPTH",
+        "CODEX_SUBAGENT_DEPTH",
+        "PI_SUBAGENT_DEPTH",
+        "QWEN_SUBAGENT_DEPTH",
+        "AGY_SUBAGENT_ACP_CMD",
+        "AGY_SUBAGENT_DENY_READONLY_EXEC",
+        "AGY_SUBAGENT_REVIEW_SKILL",
+        "AGY_SUBAGENT_CANCEL_GRACE_MS",
+        "AGY_SUBAGENT_LOG_FILE",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY"
+      ],
+      "tool_timeout_sec": 1800
+    }
+  }
+}

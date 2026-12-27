@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   validateRequest,
   parseAcpCmd,
@@ -21,11 +21,57 @@ import {
   checkJsonReply,
 } from "../src/routing.js";
 
+const readRepoJson = (rel: string) =>
+  JSON.parse(readFileSync(new URL(`../${rel}`, import.meta.url), "utf8"));
+const inRepo = (rel: string) => existsSync(new URL(`../${rel}`, import.meta.url));
+
 describe("release version", () => {
-  it("keeps .claude-plugin/plugin.json in step with package.json", () => {
-    const read = (rel: string) =>
-      JSON.parse(readFileSync(new URL(rel, import.meta.url), "utf8")) as { version: string };
-    assert.equal(read("../.claude-plugin/plugin.json").version, read("../package.json").version);
+  it("keeps every manifest in step with package.json", () => {
+    const { version } = readRepoJson("package.json");
+    for (const rel of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
+      assert.equal(readRepoJson(rel).version, version, rel);
+    }
+    const lock = readRepoJson("package-lock.json");
+    assert.equal(lock.version, version);
+    assert.equal(lock.packages[""].version, version);
+  });
+});
+
+describe("manifests", () => {
+  it("point at the built server and the skills", async () => {
+    const codex = readRepoJson(".codex-plugin/plugin.json");
+    assert.ok(inRepo(codex.skills));
+    const mcp = readRepoJson(codex.mcpServers).mcpServers["agy-subagent"];
+    assert.equal(mcp.cwd, ".");
+    assert.ok(inRepo(mcp.args[0]));
+
+    const claude = readRepoJson(".claude-plugin/plugin.json").mcpServers["agy-subagent"];
+    assert.ok(inRepo(claude.args[0].replace("${CLAUDE_PLUGIN_ROOT}/", "")));
+
+    const { pi } = readRepoJson("package.json");
+    for (const rel of [...pi.extensions, ...pi.skills]) assert.ok(inRepo(rel), rel);
+    const extension = await import(new URL(`../${pi.extensions[0]}`, import.meta.url).href);
+    let args: string[] = [];
+    extension.default({
+      registerMcpServer: (_name: string, server: { args: string[] }) => {
+        args = server.args;
+      },
+    });
+    assert.ok(existsSync(args[0]!));
+  });
+
+  it("forwards the depth names and every setting to the Codex server", () => {
+    const { env_vars } = readRepoJson(".codex-plugin/mcp.json").mcpServers["agy-subagent"];
+    const claude = readRepoJson(".claude-plugin/plugin.json").mcpServers["agy-subagent"];
+    for (const name of [
+      ...["AGY", "CODEX", "PI", "QWEN"].map((x) => `${x}_SUBAGENT_DEPTH`),
+      ...Object.keys(claude.env).map((k) => k.replace("_CFG_", "_")),
+      "HTTPS_PROXY",
+      "HTTP_PROXY",
+      "NO_PROXY",
+    ]) {
+      assert.ok(env_vars.includes(name), name);
+    }
   });
 });
 
@@ -51,6 +97,14 @@ describe("readSetting", () => {
     assert.equal(read("off", "1"), "0");
     assert.equal(read("inherit", "1"), "1");
     assert.equal(read("inherit"), undefined);
+  });
+
+  it("treats an unexpanded ${user_config.*} placeholder as unset", () => {
+    const literal = "${user_config.deny_readonly_exec}";
+    const env = { AGY_SUBAGENT_CFG_DENY_READONLY_EXEC: literal, AGY_SUBAGENT_DENY_READONLY_EXEC: "1" };
+    assert.equal(readSetting("DENY_READONLY_EXEC", env), "1");
+    assert.equal(shouldDenyExec(undefined, readSetting("DENY_READONLY_EXEC", env), "review"), true);
+    assert.equal(readSetting("LOG_FILE", { AGY_SUBAGENT_CFG_LOG_FILE: "${user_config.log_file}" }), undefined);
   });
 });
 

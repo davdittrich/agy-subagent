@@ -10,13 +10,13 @@ Set `model` and `thought_level` to the `--model` and `--effort` values when
 given, verbatim; otherwise omit them.
 Next, strip a skill token if present: `/name` or `/plugin:name`, without the
 slash. The rest is the review target.
-Call `agy_run` with `task_type: "review"`, `deny_exec: true`, and `skill` set
-to the skill name when a token was given.
+Call `agy_run` with `task_type: "review"`, `deny_exec: true`, `cwd` set to the
+project root, and `skill` set to the skill name when a token was given.
 Set `prompt` to "Review <the target>" with a skill, else "Critique <the
 target>; verified bugs and risks with file:line".
 Do not load the skill yourself. agy reads it.
 Set `digest: true` unless `--no-digest` was given.
 Return the findings unsoftened. If the result has a `warnings` field, relay it.
 If the reply is SKILL_NOT_FOUND, say agy lacks that skill and suggest
-`agy plugin import claude`.
+installing the skill's plugin in agy.
 Arguments: $ARGUMENTS

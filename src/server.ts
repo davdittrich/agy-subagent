@@ -11,7 +11,7 @@ const server = new McpServer({
   version: pkg.version,
 });
 
-server.registerTool(
+const tool = server.registerTool(
   "agy_run",
   {
     title: "Run Antigravity Gemini Subagent",
@@ -51,7 +51,7 @@ server.registerTool(
       cwd: z
         .string()
         .optional()
-        .describe("Absolute working directory for the session."),
+        .describe("Absolute working directory for the session. Pass the project root."),
       verbose: z
         .boolean()
         .optional()
@@ -167,6 +167,14 @@ server.registerTool(
     }
   },
 );
+
+// The model of this agent must never call itself: it does not see the tool.
+server.server.oninitialized = () => {
+  const client = server.server.getClientVersion()?.name ?? "";
+  if (!process.env.AGY_SUBAGENT_DEPTH && !client.startsWith("antigravity")) return;
+  tool.disable();
+  process.stderr.write("[agy-subagent] agy_run is hidden: the caller is, or runs inside, agy.\n");
+};
 
 let exiting = false;
 async function shutdownAndExit(): Promise<void> {

@@ -1,0 +1,7 @@
+{
+  "name": "agy-subagent",
+  "version": "0.3.0",
+  "description": "Run Google Antigravity (agy) Gemini 4 and Orchestrator models as warm, multi-turn subagents for coding agents behind one MCP tool (agy_run).",
+  "skills": "./skills/",
+  "mcpServers": "./.codex-plugin/mcp.json"
+}

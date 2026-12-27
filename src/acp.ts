@@ -180,9 +180,13 @@ class ChildConn {
     const [exe, ...args] = cmd;
     this.child = spawn(exe!, args, {
       // agy expands ${CLAUDE_PLUGIN_ROOT} in other plugins' hooks; ours would break them.
-      env: Object.fromEntries(
-        Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_PLUGIN_")),
-      ),
+      // AGY_SUBAGENT_DEPTH hides agy_run in a server that this child starts, directly or not.
+      env: {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(([k]) => !k.startsWith("CLAUDE_PLUGIN_")),
+        ),
+        AGY_SUBAGENT_DEPTH: "1",
+      },
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -901,6 +905,16 @@ export class AcpRunner {
     const req: ValidatedRequest = validated.value;
 
     const cached = req.sessionId ? this.sessions.get(req.sessionId) : undefined;
+    // Codex and agy start an installed server in the plugin directory: no project is there.
+    if (!cached && req.cwdExplicit === undefined && process.cwd() === path.resolve(__dirname, "..")) {
+      return this.makeError(
+        "invalid_request",
+        "No cwd was given, and this server runs in its own plugin directory. Pass cwd with the absolute path of the project.",
+        null,
+        null,
+        startTime,
+      );
+    }
     const cwd = cached?.cwd ?? req.cwdNormalized;
     // Keep every known session cwd visible, so one child serves them all.
     const cmdParsed = resolveAcpCmd(

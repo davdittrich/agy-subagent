@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as routing from "../src/routing.js";
@@ -20,6 +21,7 @@ describe("tool failure reporting", () => {
     for (const [k, v] of Object.entries(process.env)) {
       if (v !== undefined) env[k] = v;
     }
+    delete env.AGY_SUBAGENT_DEPTH;
     env.AGY_SUBAGENT_ACP_CMD = JSON.stringify([process.execPath, fakeAcpPath]);
     const client = new Client({ name: "tool-errors-test", version: "0.1.0" });
     await client.connect(
@@ -27,6 +29,7 @@ describe("tool failure reporting", () => {
         command: process.execPath,
         args: [serverCjsPath],
         env,
+        cwd: os.tmpdir(),
         stderr: "pipe",
       }),
     );
