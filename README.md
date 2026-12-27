@@ -1,14 +1,13 @@
 # agy-subagent
 
-`agy-subagent` is a Claude Code plugin that runs Google Antigravity (`agy`)
-Gemini 4 and Orchestrator models as warm, multi-turn subagents behind one MCP
-tool (`agy_run`).
+`agy-subagent` is a plugin for Claude Code, Codex, Qwen Code and pi. It runs
+Google Antigravity (`agy`) Gemini 4 and Orchestrator models as warm, multi-turn
+subagents behind one MCP tool (`agy_run`).
 
-Claude Code's native subagents run Anthropic models only. When you want a
-Gemini code review, a large-context read, or a web-grounded `search_web`
-lookup, `agy-subagent` bridges MCP stdio to a single lazily spawned
-`agy acp --sandbox` process. Reusing `session_id` keeps prompt caches warm
-across turns and recovers transparently after a child crash.
+When your coding agent needs a Gemini code review, a large-context read, or a
+web-grounded `search_web` lookup, `agy-subagent` bridges MCP stdio to a single
+lazily spawned `agy acp --sandbox` process. Reusing `session_id` keeps prompt
+caches warm across turns and recovers transparently after a child crash.
 
 ## Prerequisites
 
@@ -17,15 +16,72 @@ across turns and recovers transparently after a child crash.
 
 ## Installation
 
-Add the marketplace and install the plugin:
+Install the plugin in the agent that calls `agy_run`: Claude Code, Codex, Qwen
+Code or pi. Do not add it to agy. An agent must not call itself, so the server
+hides `agy_run` from agy. It also hides `agy_run` from an agent that works on a
+task for agy, if each agent on the way passes `AGY_SUBAGENT_DEPTH` on.
+
+The repository ships a built bundle (`dist/server.cjs`), so nothing needs a
+local build.
+
+### Claude Code
+
+Add the repository as a marketplace, then install the plugin:
 
 ```bash
 claude plugin marketplace add davdittrich/agy-subagent
 claude plugin install agy-subagent@agy-subagent
 ```
 
-The repository ships a committed CommonJS bundle (`dist/server.cjs`), so
-installation needs no `npm install` or local build.
+To try it from a clone, or to remove it:
+
+```bash
+claude --plugin-dir /path/to/agy-subagent
+claude plugin uninstall agy-subagent
+```
+
+### Codex
+
+```bash
+codex plugin marketplace add davdittrich/agy-subagent
+codex plugin add agy-subagent@agy-subagent
+```
+
+Codex passes only listed environment variables to a server. The plugin lists
+its own settings and the proxy variables.
+
+`codex exec` cannot ask you for permission and cancels the call. For such runs,
+allow the tool in `~/.codex/config.toml`:
+
+```toml
+[plugins."agy-subagent@agy-subagent".mcp_servers.agy-subagent]
+default_tools_approval_mode = "approve"
+```
+
+### Qwen Code
+
+```bash
+qwen extensions install https://github.com/davdittrich/agy-subagent:agy-subagent
+```
+
+Qwen Code ends an MCP call after 10 minutes by default.
+
+### pi
+
+```bash
+pi install git:github.com/davdittrich/agy-subagent
+```
+
+### In every agent
+
+- Pass `cwd`, the absolute path of your project, when you start a session.
+  Codex starts the server in the plugin directory. There, a call without `cwd`
+  returns `invalid_request`.
+- The skill `agy-subagent` tells the agent when and how to call `agy_run`. The
+  slash commands work in Claude Code and Qwen Code.
+- Plugin options exist only in Claude Code. In the other agents, set the
+  `AGY_SUBAGENT_<NAME>` variables before you start the agent. See
+  [Configuration](#configuration).
 
 ## Quick look
 
@@ -54,7 +110,7 @@ and MCP stdio framing:
 
 ```mermaid
 flowchart LR
-    CC[Claude Code] <-->|MCP stdio| S["src/server.ts (dist/server.cjs)"]
+    CC[Coding agent] <-->|MCP stdio| S["src/server.ts (dist/server.cjs)"]
     S -->|run / shutdown| A["AcpRunner (src/acp.ts)"]
     A <-->|routing rules| R["src/routing.ts"]
     A <-->|ACP NDJSON| AGY["agy acp --sandbox / tests/fake-acp.mjs"]
@@ -139,7 +195,7 @@ omit `session_id`.
   `plugin:skill` or `skill`. The server appends a short instruction that tells
   agy to read that skill's `SKILL.md` and follow it. agy answers
   `SKILL_NOT_FOUND` when it lacks the skill. `agy plugin list` shows what agy
-  has; `agy plugin import claude` copies your Claude Code plugins into agy.
+  has.
 - `json_schema` (object): the server checks the reply against this JSON schema
   and returns the parsed value in `structured_output`. The reply must be bare
   JSON or one fenced `json` block; prose around it fails. A failing reply
@@ -281,12 +337,13 @@ variable, and then to the default.
 
 Claude Code hands each option to the server as `AGY_SUBAGENT_CFG_<NAME>`;
 `readSetting` in `src/routing.ts` picks that value before the plain variable.
-Restart Claude Code after a change, because the server reads its settings at
+Restart the agent after a change, because the server reads its settings at
 start.
 
 The `agy acp` child inherits the server's environment except keys that start
 with `CLAUDE_PLUGIN_`, so agy does not expand this plugin's directory in other
-plugins' hooks.
+plugins' hooks. The server adds `AGY_SUBAGENT_DEPTH=1`, which hides `agy_run`
+inside a delegated task.
 
 ## Sandbox failures
 
