@@ -140,7 +140,7 @@ describe("CUJ 2: Warm multi-turn sessions, follow-up overrides, and crash recove
         arguments: {
           session_id: sid,
           prompt: "bad cwd",
-          cwd: "/tmp",
+          cwd: path.parse(os.tmpdir()).root,
         },
       });
       assert.equal(badCwd.isError, true);
