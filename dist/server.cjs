@@ -36662,7 +36662,7 @@ var import_node_path2 = __toESM(require("node:path"), 1);
 // package.json
 var package_default = {
   name: "agy-subagent",
-  version: "0.3.0",
+  version: "0.4.0",
   private: true,
   description: "Run Google Antigravity (agy) Gemini 4 and Orchestrator models as warm, multi-turn subagents for coding agents behind one MCP tool (agy_run).",
   type: "module",
