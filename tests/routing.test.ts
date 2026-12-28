@@ -16,7 +16,8 @@ import {
   appendOutputContract,
   appendSkillContract,
   readSetting,
-  resolveSkill,
+  resolveSkills,
+  parseSkills,
   parseJsonReply,
   checkJsonReply,
 } from "../src/routing.js";
@@ -110,28 +111,34 @@ describe("readSetting", () => {
 
 describe("skill pointer", () => {
   it("resolves an explicit skill first, then the env default for review only", () => {
-    assert.equal(resolveSkill("a:b", "x:y", "review"), "a:b");
-    assert.equal(resolveSkill(undefined, "x:y", "review"), "x:y");
-    assert.equal(resolveSkill(undefined, "x:y", "search"), undefined);
-    assert.equal(resolveSkill(undefined, undefined, "review"), undefined);
-    assert.equal(resolveSkill(undefined, "  ", "review"), undefined);
-    assert.equal(resolveSkill(undefined, "a b`c", "review"), undefined);
+    assert.deepEqual(resolveSkills(["a:b"], "x:y", "review"), ["a:b"]);
+    assert.deepEqual(resolveSkills(undefined, "x:y z", "review"), ["x:y", "z"]);
+    assert.deepEqual(resolveSkills(undefined, "x:y", "search"), []);
+    assert.deepEqual(resolveSkills(undefined, undefined, "review"), []);
+    assert.deepEqual(resolveSkills(undefined, "  ", "review"), []);
+    assert.deepEqual(resolveSkills(undefined, "a b@c", "review"), ["a", "b@c"]);
   });
 
-  it("appends a read-the-skill instruction that names the skill", () => {
-    const out = appendSkillContract("p", "caveman:caveman-review");
+  it("reads one or more names in order, as a user of any host types them", () => {
+    assert.deepEqual(parseSkills("a:b-c_d.e"), ["a:b-c_d.e"]);
+    assert.deepEqual(parseSkills(" /kaizen, $good-code\nx:y kaizen "), ["kaizen", "good-code", "x:y"]);
+  });
+
+  it("appends one read-the-skills instruction that names the skills in order", () => {
+    const out = appendSkillContract("p", ["x:first", "second"]);
     assert.ok(out.startsWith("p\n\n---\nSKILL: "));
-    assert.ok(out.includes("`caveman:caveman-review`"));
+    assert.ok(out.includes("`x:first`, `second`"));
     assert.ok(out.includes("SKILL_NOT_FOUND"));
-    assert.equal(appendSkillContract("p", undefined), "p");
+    assert.equal(appendSkillContract("p", []), "p");
   });
 
   it("rejects a skill name with unsafe characters", () => {
-    for (const skill of ["a b", "a`b", "", "x".repeat(101), 5]) {
+    for (const skill of ["a b`c", "a`b", "", " , ", "/", "x".repeat(101), 5]) {
       const r = validateRequest({ prompt: "p", skill });
       assert.equal(r.ok, false, String(skill));
     }
-    assert.equal(validateRequest({ prompt: "p", skill: "a:b-c_d.e" }).ok, true);
+    const r = validateRequest({ prompt: "p", skill: "a b" });
+    assert.deepEqual(r.ok && r.value.skills, ["a", "b"]);
   });
 });
 

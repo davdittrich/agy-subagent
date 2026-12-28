@@ -881,9 +881,9 @@ describe("output contracts: digest and json_schema", () => {
         parseToolJson(await client.callTool({ name: "agy_run", arguments: args })),
       );
     const marker = "SKILL: ";
-    const explicit = await run({}, { prompt: "x", skill: "caveman:caveman-review" });
+    const explicit = await run({}, { prompt: "x", skill: "x:first second" });
     assert.equal(count(explicit.response as string, marker), 1);
-    assert.ok((explicit.response as string).includes("`caveman:caveman-review`"));
+    assert.ok((explicit.response as string).includes("`x:first`, `second`"));
 
     const env = { AGY_SUBAGENT_REVIEW_SKILL: "env:skill" };
     const dflt = await run(env, { prompt: "x", task_type: "review" });

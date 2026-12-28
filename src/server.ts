@@ -70,7 +70,7 @@ const tool = server.registerTool(
         .string()
         .optional()
         .describe(
-          "Name of an agy-installed skill (plugin:skill or skill) for agy to read and follow. Review turns default to env AGY_SUBAGENT_REVIEW_SKILL. agy replies SKILL_NOT_FOUND if it lacks the skill.",
+          "One or more agy-installed skills (plugin:skill or skill), separated by spaces, for agy to follow in that order. Pass every skill the user names for agy. Review turns default to env AGY_SUBAGENT_REVIEW_SKILL. agy replies SKILL_NOT_FOUND with the names it lacks.",
         ),
       json_schema: z
         .record(z.string(), z.unknown())

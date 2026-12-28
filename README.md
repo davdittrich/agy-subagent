@@ -78,7 +78,7 @@ pi install git:github.com/davdittrich/agy-subagent
   Codex starts the server in the plugin directory. There, a call without `cwd`
   returns `invalid_request`.
 - The skill `agy-subagent` tells the agent when and how to call `agy_run`. The
-  slash commands work in Claude Code and Qwen Code.
+  slash commands work in Claude Code, Qwen Code and pi.
 - Plugin options exist only in Claude Code. In the other agents, set the
   `AGY_SUBAGENT_<NAME>` variables before you start the agent. See
   [Configuration](#configuration).
@@ -191,10 +191,11 @@ omit `session_id`.
 
 - `digest` (boolean): asks for findings with `file:line` references and no file
   echoes.
-- `skill` (string): the name of a skill that agy has installed, as
-  `plugin:skill` or `skill`. The server appends a short instruction that tells
-  agy to read that skill's `SKILL.md` and follow it. agy answers
-  `SKILL_NOT_FOUND` when it lacks the skill. `agy plugin list` shows what agy
+- `skill` (string): one or more skills that agy has installed, as
+  `plugin:skill` or `skill`, separated by spaces or commas. The server appends
+  a short instruction that tells agy to read each `SKILL.md` and follow it.
+  If agy lacks one of them, it does no work and answers `SKILL_NOT_FOUND` with
+  the missing names. `agy plugin list` shows what agy
   has.
 - `json_schema` (object): the server checks the reply against this JSON schema
   and returns the parsed value in `structured_output`. The reply must be bare
@@ -210,17 +211,13 @@ for example `/agy-subagent:agy`.
 
 | Command | Action |
 | --- | --- |
-| `/agy-subagent:agy [--digest] <task>` | Run `agy_run`. No digest unless you pass `--digest`. |
-| `/agy-subagent:agy-search [--digest] <question>` | Run a `search` lookup and keep every source URL. No digest unless you pass `--digest`. |
-| `/agy-subagent:agy-review [/skill] [--no-digest] <target>` | Run a `review`, by a skill if you name one. Digest on unless you pass `--no-digest`. |
+| `/agy-subagent:agy [/skill ...] [--digest] <task>` | Run `agy_run`. No digest unless you pass `--digest`. |
+| `/agy-subagent:agy-search [/skill ...] [--digest] <question>` | Run a `search` lookup and keep every source URL. No digest unless you pass `--digest`. |
+| `/agy-subagent:agy-review [/skill ...] [--no-digest] <target>` | Run a `review`, by the skills you name. Digest on unless you pass `--no-digest`. |
 | `/agy-subagent:agy-models` | List live `gemini-` ids from `agy models`. |
 
-`/agy-subagent:agy-review` can review by a skill. Name the skill before the
-target, for example
-`/agy-subagent:agy-review /caveman:caveman-review src/acp.ts`. Claude passes
-only the name; agy reads the skill from its own plugin directory. Without a
-skill name, the command asks for a critique with `file:line` evidence, and
-the `review_skill` option (see Configuration) supplies a default skill if set.
+Without a skill, `/agy-subagent:agy-review` asks for a critique with `file:line`
+evidence. The `review_skill` option (see Configuration) supplies default skills.
 
 A review can run shell commands in agy's sandbox, so skills that run scripts
 or `git` work. The command asks agy not to change the reviewed files. This is
@@ -235,6 +232,22 @@ They also accept `--model <alias|id>` and `--effort <low|medium|high|xhigh>`,
 for example `/agy-subagent:agy-review --model carbon --effort xhigh src/acp.ts`.
 The values go to `agy_run` as `model` and `thought_level`. Without a flag, the
 routing defaults apply.
+
+### Skills in a command
+
+The task, search and review commands take any number of skills before the text,
+for example `/agy-subagent:agy-review /kaizen /good-code src/acp.ts`. Any skill
+that agy has will do. agy follows them in the order you typed. A skill typed
+before the command stays with the agent you type in.
+
+- Claude Code removes typed skills from a command's arguments. A hook of this
+  plugin, a small Node script that runs on each prompt, reads them from the
+  line you typed. If you turn hooks off, name the skills in words.
+- Qwen Code and pi pass the whole line to the command.
+- Codex has no plugin commands. Name the skills in your request: "Let agy
+  review src/acp.ts with the skills kaizen and good-code."
+- End a directory target of one part with a slash, such as `/tmp/`. Without it,
+  the target reads as a skill.
 
 ### Examples
 
@@ -338,7 +351,7 @@ variable, and then to the default.
 | `acp_cmd` | `AGY_SUBAGENT_ACP_CMD` | `["agy", "acp", "--sandbox"]` | JSON string array overriding the ACP subprocess command. |
 | `deny_readonly_exec` | `AGY_SUBAGENT_DENY_READONLY_EXEC` | `inherit` | `on` denies `execute` on non-`code` turns, `off` allows it. The variable takes `1` for on. |
 | `cancel_grace_ms` | `AGY_SUBAGENT_CANCEL_GRACE_MS` | `5000` | Grace window in ms after `session/cancel` before retiring `agy`. |
-| `review_skill` | `AGY_SUBAGENT_REVIEW_SKILL` | unset | Default `skill` for `review` turns that pass none. |
+| `review_skill` | `AGY_SUBAGENT_REVIEW_SKILL` | unset | Default skills for `review` turns that pass none, separated by spaces. |
 | `log_file` | `AGY_SUBAGENT_LOG_FILE` | unset | Optional path to append JSONL lifecycle events (never logs prompts). |
 
 Claude Code hands each option to the server as `AGY_SUBAGENT_CFG_<NAME>`;

@@ -34,11 +34,20 @@
       }
     }
   },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/typed-skills.mjs\" agy" }
+        ]
+      }
+    ]
+  },
   "userConfig": {
     "review_skill": {
       "type": "string",
       "title": "Default review skill",
-      "description": "agy skill that review turns follow, as plugin:skill or skill. Empty: use the AGY_SUBAGENT_REVIEW_SKILL variable, else the built-in critique.",
+      "description": "agy skills that review turns follow, as plugin:skill or skill, separated by spaces. Empty: use the AGY_SUBAGENT_REVIEW_SKILL variable, else the built-in critique.",
       "default": ""
     },
     "deny_readonly_exec": {

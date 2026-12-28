@@ -28,7 +28,7 @@ export interface ValidatedRequest {
   denyExec?: boolean;
   timeoutMs?: number;
   digest: boolean;
-  skill?: string;
+  skills?: string[];
   json?: {
     schema: Record<string, unknown>;
     validate: (input: unknown) => { valid: boolean; errorMessage?: string };
@@ -93,23 +93,26 @@ const DIGEST_CONTRACT =
 
 const SKILL_NAME = /^[A-Za-z0-9_.:-]{1,100}$/;
 
-export function resolveSkill(
-  requested: string | undefined,
-  envReviewSkill: string | undefined,
-  effectiveTaskType: TaskType | null,
-): string | undefined {
-  if (requested) return requested;
-  const fallback = envReviewSkill?.trim();
-  return effectiveTaskType === "review" && fallback && SKILL_NAME.test(fallback)
-    ? fallback
-    : undefined;
+// One or more names, separated by spaces or commas, also as typed (/name, $name).
+export function parseSkills(value: string): string[] {
+  return [...new Set(value.split(/[\s,]+/).filter(Boolean).map((name) => name.replace(/^[/$]/, "")))];
 }
 
-export function appendSkillContract(prompt: string, skill: string | undefined): string {
-  if (!skill) return prompt;
+export function resolveSkills(
+  requested: string[] | undefined,
+  envReviewSkill: string | undefined,
+  effectiveTaskType: TaskType | null,
+): string[] {
+  // A bad name in the setting stays in the list, so that it is reported as not found.
+  return requested ?? (effectiveTaskType === "review" ? parseSkills(envReviewSkill ?? "") : []);
+}
+
+export function appendSkillContract(prompt: string, skills: string[]): string {
+  if (!skills.length) return prompt;
+  const names = skills.map((skill) => `\`${skill}\``).join(", ");
   return (
     prompt +
-    `\n\n---\nSKILL: Follow your installed skill \`${skill}\` for this task. Read its SKILL.md and any file it points to; resolve relative paths against that skill's directory. If you have no such skill, reply SKILL_NOT_FOUND and stop.`
+    `\n\n---\nSKILL: Follow these installed skills of yours for this task, in this order: ${names}. Before any work, read the SKILL.md of each and any file it points to; resolve relative paths against that skill's directory. If you lack any of them, reply SKILL_NOT_FOUND with every missing name and stop.`
   );
 }
 
@@ -268,8 +271,9 @@ export function validateRequest(
   if (obj.digest !== undefined && typeof obj.digest !== "boolean") {
     return invalidError("digest must be a boolean when set.");
   }
-  if (obj.skill !== undefined && (typeof obj.skill !== "string" || !SKILL_NAME.test(obj.skill))) {
-    return invalidError("skill must match [A-Za-z0-9_.:-], 1-100 characters, when set.");
+  const skills = typeof obj.skill === "string" ? parseSkills(obj.skill) : undefined;
+  if (obj.skill !== undefined && !(skills?.length && skills.every((name) => SKILL_NAME.test(name)))) {
+    return invalidError("skill must hold one or more names of [A-Za-z0-9_.:-], 1-100 characters each, when set.");
   }
 
   let json: ValidatedRequest["json"];
@@ -321,7 +325,7 @@ export function validateRequest(
       denyExec: obj.deny_exec,
       timeoutMs,
       digest: obj.digest ?? false,
-      skill: obj.skill,
+      skills,
       json,
     },
   };
