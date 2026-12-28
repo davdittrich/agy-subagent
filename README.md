@@ -212,7 +212,7 @@ for example `/agy-subagent:agy`.
 | --- | --- |
 | `/agy-subagent:agy [--digest] <task>` | Run `agy_run`. No digest unless you pass `--digest`. |
 | `/agy-subagent:agy-search [--digest] <question>` | Run a `search` lookup and keep every source URL. No digest unless you pass `--digest`. |
-| `/agy-subagent:agy-review [--no-digest] <target>` | Run a `review` with `deny_exec`. Digest on unless you pass `--no-digest`. |
+| `/agy-subagent:agy-review [/skill] [--no-digest] <target>` | Run a `review`, by a skill if you name one. Digest on unless you pass `--no-digest`. |
 | `/agy-subagent:agy-models` | List live `gemini-` ids from `agy models`. |
 
 `/agy-subagent:agy-review` can review by a skill. Name the skill before the
@@ -221,6 +221,12 @@ target, for example
 only the name; agy reads the skill from its own plugin directory. Without a
 skill name, the command asks for a critique with `file:line` evidence, and
 the `review_skill` option (see Configuration) supplies a default skill if set.
+
+A review can run shell commands in agy's sandbox, so skills that run scripts
+or `git` work. The command asks agy not to change the reviewed files. This is
+a request, not a lock. To refuse shell commands in reviews, set the
+`deny_readonly_exec` option to `on`. See
+[the permissions section](#capabilities--permissions).
 
 Each of the three task commands accepts both digest flags; the flag that
 matches the default changes nothing. The last flag wins.
