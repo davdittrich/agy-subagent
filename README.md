@@ -4,9 +4,9 @@
 Google Antigravity (`agy`) Gemini 4 and Orchestrator models as warm, multi-turn
 subagents behind one MCP tool (`agy_run`).
 
-When your coding agent needs a Gemini code review, a large-context read, or a
-web-grounded `search_web` lookup, `agy-subagent` bridges MCP stdio to a single
-lazily spawned `agy acp --sandbox` process. Reusing `session_id` keeps prompt
+Use it for Gemini code reviews, large-context reads, and web-grounded
+`search_web` lookups. The server bridges MCP stdio to a single lazily spawned
+`agy acp --sandbox` process. Reusing `session_id` keeps prompt
 caches warm across turns and recovers transparently after a child crash.
 
 ## Prerequisites
@@ -126,10 +126,10 @@ flowchart LR
    child, runs `session/load`, drops replayed history notifications, and
    re-applies `model` and `thought_level`.
 3. **Sibling-safe cancellation:** When a caller aborts or `timeout_ms` expires
-   while `session/prompt` runs, `AcpRunner` sends `session/cancel` and waits
-   for the `cancel_grace_ms` option (default 5 s). If the child stalls while
-   sibling turns are still running, `AcpRunner` retires that child so healthy
-   siblings finish and new calls spawn a fresh process.
+   while `session/prompt` runs, `AcpRunner` sends `session/cancel`. It then
+   waits up to `cancel_grace_ms` (default 5 s). If the child stalls while
+   sibling turns are still running, `AcpRunner` retires that child. Healthy
+   siblings finish, and new calls spawn a fresh process.
 4. **Reply shaping:** Before each `session/prompt`, `appendOutputContract`
    adds the `digest` and `json_schema` contracts to the prompt. When
    `json_schema` is set, `parseJsonReply` and Ajv check the reply, and a
@@ -195,8 +195,7 @@ omit `session_id`.
   `plugin:skill` or `skill`, separated by spaces or commas. The server appends
   a short instruction that tells agy to read each `SKILL.md` and follow it.
   If agy lacks one of them, it does no work and answers `SKILL_NOT_FOUND` with
-  the missing names. `agy plugin list` shows what agy
-  has.
+  the missing names. `agy plugin list` shows what agy has.
 - `json_schema` (object): the server checks the reply against this JSON schema
   and returns the parsed value in `structured_output`. The reply must be bare
   JSON or one fenced `json` block; prose around it fails. A failing reply
@@ -240,9 +239,10 @@ for example `/agy-subagent:agy-review /kaizen /good-code src/acp.ts`. Any skill
 that agy has will do. agy follows them in the order you typed. A skill typed
 before the command stays with the agent you type in.
 
-- Claude Code removes typed skills from a command's arguments. A hook of this
-  plugin, a small Node script that runs on each prompt, reads them from the
-  line you typed. If you turn hooks off, name the skills in words.
+- Claude Code removes typed skills from a command's arguments. This plugin's
+  `UserPromptSubmit` hook, `typed-skills.mjs`, runs on each prompt. It names
+  those skills from the line you typed. If you turn hooks off, name the skills
+  in words.
 - Qwen Code and pi pass the whole line to the command.
 - Codex has no plugin commands. Name the skills in your request: "Let agy
   review src/acp.ts with the skills kaizen and good-code."
@@ -278,14 +278,13 @@ raises the thought level from the `search` default of `medium`.
 /agy-subagent:agy-review /mattpocock-skills:code-review --model carbon --effort xhigh src/acp.ts and tests/e2e.test.ts: does a timeout leave the session usable for a follow-up?
 ```
 
-Four things combine here. The `/mattpocock-skills:code-review` token names a
+The `/mattpocock-skills:code-review` token names a
 skill; Claude passes only that name, and agy reads the skill from its own
 plugin directory. `--model carbon --effort xhigh` buys the deepest pass for one
 hard question, where the default is hydrogen at `high`. The text after the
-files narrows the review to one behavior, so agy checks the timeout path
+files narrows the review to one behavior. So agy checks the timeout path
 instead of skimming the whole file. Digest stays on, because `agy-review`
-digests by default. If agy lacks the skill, it replies `SKILL_NOT_FOUND`;
-`agy plugin list` shows which skills it has.
+digests by default.
 
 **Review without a skill, and keep the full reasoning** (`/agy-subagent:agy-review`)
 
@@ -293,9 +292,9 @@ digests by default. If agy lacks the skill, it replies `SKILL_NOT_FOUND`;
 /agy-subagent:agy-review --no-digest --model neon src/routing.ts: for each input validateRequest accepts, name one value that could crash it, and write a failing test for it.
 ```
 
-No skill token means the built-in prompt applies: a critique that asks for
+With no skill named, the built-in prompt applies: a critique that asks for
 verified bugs and risks with `file:line`. If you set the `review_skill` option
-(or `AGY_SUBAGENT_REVIEW_SKILL`), that skill applies here instead.
+(or `AGY_SUBAGENT_REVIEW_SKILL`), the server adds those skills to that prompt.
 `--no-digest` lets agy return the test code and its reasoning in full, which a
 digest would cut. The request for failing tests turns the review into
 something you can run.
@@ -308,8 +307,7 @@ something you can run.
 
 The command runs `agy models` and prints only the ids that start with
 `gemini-`. Use one of them as the `--model` value, or pass an alias (`hydrogen`,
-`neon`, `carbon`, `orchestrator`). A wrong id returns `model_not_found` along
-with the same list.
+`neon`, `carbon`, `orchestrator`).
 
 ## Capabilities & Permissions
 
@@ -387,8 +385,8 @@ says `sbox: mount /media: operation not permitted`. List such mounts with
   --die-with-parent --tmpfs /media` in front of it, as separate JSON array
   items.
 - When a tool call fails, the result carries `tool_errors` (`tool`, `error`,
-  `count`), and `warnings` when the error text matches a known cause. Both
-  keys are absent when nothing failed.
+  `count`), and `warnings` when the error text matches a known cause.
+  `tool_errors` is absent when nothing failed.
 
 ## Development
 
